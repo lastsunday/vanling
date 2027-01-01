@@ -26,9 +26,9 @@ use crate::shared::intent::{Confirm, Layer};
 use crate::shared::model::{
     Answer, Backed, Backlight, ButtonMark, CertificateState, Clipboard, ClockWrite, DeviceFacts,
     DiagnosticsState, Entry, EntryPending, EntryShift, FetchReport, GlassBreath, Glow, GlowPattern,
-    GlowScope, Health, HttpBits, HttpPhase, HttpState, InputMark, LinkMark, MAX_RECORDINGS,
-    MonthDay, NetworkView, PCF_CONFIG_BYTES, PcfConfig, RecordingSummary, RemoteMark,
-    ScrollBarMode, ServerState, SetupWait, TimeOfDay, TouchMark, UtcOffset,
+    GlowScope, Health, HttpBits, HttpPhase, HttpState, InputMark, LinkMark, LogConfig,
+    MAX_RECORDINGS, MonthDay, NetworkView, PCF_CONFIG_BYTES, PcfConfig, RecordingSummary,
+    RemoteMark, ScrollBarMode, ServerState, SetupWait, TimeOfDay, TouchMark, UtcOffset,
 };
 use crate::shared::route::PageId;
 use crate::shared::ui::foundation::selection::{Selection, Side};
@@ -55,9 +55,9 @@ use super::{
 pub use super::FrameOverrides;
 
 pub const FRAME_MAGIC: [u8; 4] = *b"VSF1";
-pub const FRAME_VERSION: u8 = 12;
+pub const FRAME_VERSION: u8 = 15;
 pub const DELTA_MAGIC: [u8; 4] = *b"VSD1";
-pub const DELTA_VERSION: u8 = 12;
+pub const DELTA_VERSION: u8 = 15;
 pub const MAX_DECODED_BYTES: usize = 256 * 1024;
 
 /// Interning arena for the static strings and byte slices a decoded snapshot carries. The
@@ -1677,6 +1677,23 @@ fn decode_script(d: &mut Dec<'_, '_>) -> Option<Script> {
     })
 }
 
+fn encode_log_config(e: &mut Enc, config: LogConfig) {
+    e.bool(config.enabled);
+    e.u16(config.flush_interval_secs);
+    e.u32(config.segment_bytes);
+    e.u32(config.total_bytes);
+    e.u16(config.retention_days);
+}
+fn decode_log_config(d: &mut Dec<'_, '_>) -> Option<LogConfig> {
+    Some(LogConfig {
+        enabled: d.bool()?,
+        flush_interval_secs: d.u16()?,
+        segment_bytes: d.u32()?,
+        total_bytes: d.u32()?,
+        retention_days: d.u16()?,
+    })
+}
+
 fn encode_text<const N: usize>(e: &mut Enc, text: &Text<N>) {
     e.array_u8(&text.octets);
     e.u8(text.len);
@@ -2112,6 +2129,15 @@ fn encode_files(e: &mut Enc, files: &FilesSnapshot) {
     e.bool(files.focused);
     e.bool(files.invalid);
     opt(e, files.playing, |e, id| e.u8(id));
+    opt(e, files.row_open, |e, row| e.u8(row));
+    e.i16(files.row_reveal);
+    e.bool(files.row_drag);
+    e.bool(files.row_settle);
+    opt(e, files.menu_row, |e, row| e.u8(row));
+    e.i16(files.menu_x);
+    e.i16(files.menu_y);
+    e.bool(files.marquee);
+    e.u16(files.marquee_offset);
 }
 
 fn decode_files(d: &mut Dec<'_, '_>) -> Option<FilesSnapshot> {
@@ -2154,6 +2180,15 @@ fn decode_files(d: &mut Dec<'_, '_>) -> Option<FilesSnapshot> {
     let focused = d.bool()?;
     let invalid = d.bool()?;
     let playing = read_opt(d, |d| d.u8())?;
+    let row_open = read_opt(d, |d| d.u8())?;
+    let row_reveal = d.i16()?;
+    let row_drag = d.bool()?;
+    let row_settle = d.bool()?;
+    let menu_row = read_opt(d, |d| d.u8())?;
+    let menu_x = d.i16()?;
+    let menu_y = d.i16()?;
+    let marquee = d.bool()?;
+    let marquee_offset = d.u16()?;
     Some(FilesSnapshot {
         path,
         rows,
@@ -2174,6 +2209,15 @@ fn decode_files(d: &mut Dec<'_, '_>) -> Option<FilesSnapshot> {
         focused,
         invalid,
         playing,
+        row_open,
+        row_reveal,
+        row_drag,
+        row_settle,
+        menu_row,
+        menu_x,
+        menu_y,
+        marquee,
+        marquee_offset,
     })
 }
 
@@ -2251,6 +2295,13 @@ fn encode_pages(e: &mut Enc, pages: &PageSnapshot) {
     e.bool(system.invalid);
     e.bool(system.confirm);
     e.bool(system.regen);
+    e.bool(system.log_editing);
+    opt(e, system.log_draft, encode_log_config);
+    e.bool(system.log_confirm);
+    e.bool(system.log_invalid);
+    e.bool(system.log_focused);
+    encode_text(e, &system.log_text);
+    opt(e, system.log_field, |e, field| e.u8(field));
     e.bool(pages.env.show_missing);
     e.bool(pages.env.missing_open);
     opt(e, pages.env.menu, |e, menu| {
@@ -2401,13 +2452,36 @@ fn decode_pages(d: &mut Dec<'_, '_>) -> Option<PageSnapshot> {
     let server_page = ServerSnapshot {
         revealed: d.bool()?,
     };
+    let focused = d.bool()?;
+    let system_text = decode_text(d)?;
+    let seeded = d.bool()?;
+    let invalid = d.bool()?;
+    let confirm = d.bool()?;
+    let regen = d.bool()?;
+    let log_editing = d.bool()?;
+    let log_draft = read_opt(d, decode_log_config)?;
+    let log_confirm = d.bool()?;
+    let log_invalid = d.bool()?;
+    let log_focused = d.bool()?;
+    let log_text = decode_text(d)?;
+    let log_field = read_opt(d, |d| d.u8())?;
+    if log_field.is_some_and(|field| field > 3) {
+        return None;
+    }
     let system_page = SystemSnapshot {
-        focused: d.bool()?,
-        text: decode_text(d)?,
-        seeded: d.bool()?,
-        invalid: d.bool()?,
-        confirm: d.bool()?,
-        regen: d.bool()?,
+        focused,
+        text: system_text,
+        seeded,
+        invalid,
+        confirm,
+        regen,
+        log_editing,
+        log_draft,
+        log_field,
+        log_confirm,
+        log_invalid,
+        log_focused,
+        log_text,
     };
     let env = EnvSnapshot {
         show_missing: d.bool()?,
@@ -2667,6 +2741,7 @@ fn encode_frame_with(e: &mut Enc, s: &FrameSnapshot, overrides: &FrameOverrides)
     e.bool(server.web.http);
     e.bool(server.web.https);
     e.bool(server.web.redirect);
+    e.bool(server.tls);
     e.u32(server.served);
     e.u64(server.rx_bytes);
     e.u64(server.tx_bytes);
@@ -2677,6 +2752,12 @@ fn encode_frame_with(e: &mut Enc, s: &FrameSnapshot, overrides: &FrameOverrides)
     e.u64(server.ws_tx_messages);
     e.u32(server.heap_free);
     e.u32(server.heap_min);
+    let log = s.log_config;
+    e.bool(log.enabled);
+    e.u16(log.flush_interval_secs);
+    e.u32(log.segment_bytes);
+    e.u32(log.total_bytes);
+    e.u16(log.retention_days);
     opt(e, s.certificate.fingerprint, |e, fp| e.array_u8(&fp));
     encode_cert_names(e, &s.certificate.names);
     let diagnostics = &s.diagnostics;
@@ -2783,11 +2864,13 @@ fn decode_frame_body(d: &mut Dec<'_, '_>) -> Option<FrameSnapshot> {
         https: d.bool()?,
         redirect: d.bool()?,
     };
+    let tls = d.bool()?;
     let server = ServerState {
         key,
         serving,
         resume_secs,
         web,
+        tls,
         served: d.u32()?,
         rx_bytes: d.u64()?,
         tx_bytes: d.u64()?,
@@ -2798,6 +2881,13 @@ fn decode_frame_body(d: &mut Dec<'_, '_>) -> Option<FrameSnapshot> {
         ws_tx_messages: d.u64()?,
         heap_free: d.u32()?,
         heap_min: d.u32()?,
+    };
+    let log_config = crate::shared::model::LogConfig {
+        enabled: d.bool()?,
+        flush_interval_secs: d.u16()?,
+        segment_bytes: d.u32()?,
+        total_bytes: d.u32()?,
+        retention_days: d.u16()?,
     };
     let fingerprint = read_opt(d, |d| d.array_u8::<32>())?;
     let names = decode_cert_names(d)?;
@@ -2884,6 +2974,7 @@ fn decode_frame_body(d: &mut Dec<'_, '_>) -> Option<FrameSnapshot> {
         aps,
         http,
         server,
+        log_config,
         certificate: CertificateState { fingerprint, names },
         diagnostics: DiagnosticsState {
             chip: crate::diagnostics::ChipDiagnostics {
@@ -3319,6 +3410,15 @@ mod tests {
             focused: true,
             invalid: true,
             playing: Some(3),
+            row_open: Some(1),
+            row_reveal: 112,
+            row_drag: true,
+            row_settle: true,
+            menu_row: Some(0),
+            menu_x: 42,
+            menu_y: 63,
+            marquee: true,
+            marquee_offset: 17,
             ..FilesSnapshot::default()
         };
         snapshot.pages.files.rows[0] = FileRow {
@@ -3444,6 +3544,20 @@ mod tests {
         snapshot.pages.system_page.invalid = true;
         snapshot.pages.system_page.confirm = true;
         snapshot.pages.system_page.regen = true;
+        snapshot.pages.system_page.log_editing = true;
+        snapshot.pages.system_page.log_draft = Some(LogConfig {
+            enabled: false,
+            flush_interval_secs: 60,
+            segment_bytes: 256 * 1024,
+            total_bytes: 1024 * 1024,
+            retention_days: 7,
+        });
+        snapshot.pages.system_page.log_field = Some(2);
+        snapshot.pages.system_page.log_confirm = true;
+        snapshot.pages.system_page.log_invalid = true;
+        snapshot.pages.system_page.log_focused = true;
+        snapshot.pages.system_page.log_text.octets[..3].copy_from_slice(b"123");
+        snapshot.pages.system_page.log_text.len = 3;
         snapshot.pages.chart.column = Some(2);
         snapshot.pages.chart.gauge = 55;
         snapshot.pages.chart.line = Some(3);
@@ -3474,6 +3588,7 @@ mod tests {
         snapshot.pages.list.loaded = 17;
         snapshot.pages.list.removed = 0x0102_0304_0506_0708;
         snapshot.pages.scroll_demo.mode = ScrollBarMode::On;
+        snapshot.server.tls = true;
 
         let bytes = encode_frame(&snapshot);
         let mut arena = SnapshotArena::default();

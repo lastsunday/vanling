@@ -1057,6 +1057,7 @@ const zh = {
     archiveTitle: '打包下载',
     archiveHint:
       '将所选文件和文件夹打成一个 ZIP。保留原始文件，或把录音转换为 Opus，其他文件不变。',
+    archiveConvertCount: '其中 {{count}} 段录音可转换为 Opus。',
     archiveOriginal: '保留原始文件',
     archiveConvert: '转换录音为 Opus',
     archiveListing: '正在读取目录…',
@@ -2215,6 +2216,7 @@ const en = {
     archiveTitle: 'Download as ZIP',
     archiveHint:
       'Package the selected files and folders into one ZIP. Keep originals, or convert recordings to Opus while leaving other files unchanged.',
+    archiveConvertCount: '{{count}} recordings can be converted to Opus.',
     archiveOriginal: 'Keep originals',
     archiveConvert: 'Convert recordings to Opus',
     archiveListing: 'Reading folders…',

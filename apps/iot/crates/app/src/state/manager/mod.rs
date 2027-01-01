@@ -91,6 +91,7 @@ impl DeviceManager {
             http,
             server: ServerState {
                 key: boot.key,
+                tls: cfg!(feature = "tls"),
                 ..Default::default()
             },
             timezone: boot.timezone,
@@ -101,6 +102,9 @@ impl DeviceManager {
         };
         let mut services = Services::default();
         services.enter(state.page());
+        if state.page() == PageId::System && state.backed.files {
+            services.files_request_reload();
+        }
         Self {
             demand: DemandPolicy::boot(&state, boot.demand_keys, boot.overrides),
             state,

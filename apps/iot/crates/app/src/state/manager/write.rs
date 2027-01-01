@@ -86,6 +86,9 @@ impl DeviceManager {
         if landed != leaving {
             self.services.leave(leaving);
             self.services.enter(landed);
+            if landed == crate::state::PageId::System && self.state.backed.files {
+                self.services.files_request_reload();
+            }
         }
         // Remote generations stay stable across worker reports whose updates paint no remote
         // frame; only actions and page changes advance the projection epoch.

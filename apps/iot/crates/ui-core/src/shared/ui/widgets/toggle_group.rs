@@ -5,22 +5,37 @@ use crate::ui::{NodeId, Style, TextAlign, Ui, Widget};
 
 use crate::shared::ui::foundation::theme::Theme;
 
+pub const MAX_LABELS: usize = 7;
+
 #[derive(Clone, Copy, Debug)]
-pub struct ToggleGroup<'a, const N: usize> {
-    labels: [&'a [u8]; N],
-    tags: [u16; N],
+pub struct ToggleGroup<'a> {
+    labels: [&'a [u8]; MAX_LABELS],
+    tags: [u16; MAX_LABELS],
+    len: usize,
     selected: u16,
     height: i16,
+    grow: bool,
     theme: Option<&'a Theme>,
 }
 
-impl<'a, const N: usize> ToggleGroup<'a, N> {
-    pub const fn new(labels: [&'a [u8]; N], tags: [u16; N], selected: u16) -> Self {
+impl<'a> ToggleGroup<'a> {
+    pub const fn new<const N: usize>(labels: [&'a [u8]; N], tags: [u16; N], selected: u16) -> Self {
+        assert!(N <= MAX_LABELS);
+        let mut stored_labels = [b"" as &'a [u8]; MAX_LABELS];
+        let mut stored_tags = [0u16; MAX_LABELS];
+        let mut index = 0;
+        while index < N {
+            stored_labels[index] = labels[index];
+            stored_tags[index] = tags[index];
+            index += 1;
+        }
         Self {
-            labels,
-            tags,
+            labels: stored_labels,
+            tags: stored_tags,
+            len: N,
             selected,
             height: TOUCH_MIN as i16,
+            grow: false,
             theme: None,
         }
     }
@@ -30,13 +45,19 @@ impl<'a, const N: usize> ToggleGroup<'a, N> {
         self
     }
 
+    /// Fills the row it sits in, so a strip of presets leaves room for a trailing button.
+    pub const fn grow(mut self) -> Self {
+        self.grow = true;
+        self
+    }
+
     pub const fn theme(mut self, theme: &'a Theme) -> Self {
         self.theme = Some(theme);
         self
     }
 }
 
-impl<const N: usize> Widget for ToggleGroup<'_, N> {
+impl Widget for ToggleGroup<'_> {
     fn build(self, ui: &mut Ui<'_, '_>) -> NodeId {
         let theme = self.theme.unwrap_or_else(|| Theme::of(ui.screen().theme));
         let edge = ui.color(theme.muted);
@@ -44,31 +65,32 @@ impl<const N: usize> Widget for ToggleGroup<'_, N> {
         let muted = ui.color(theme.muted);
         let paper = ui.color(theme.selection);
         let ground = ui.color(theme.ground);
-        ui.row(
-            Style::new()
-                .height(self.height)
-                .stretch()
-                .bordered()
-                .color(edge)
-                .radius(4),
-            |ui| {
-                for (index, label) in self.labels.into_iter().enumerate() {
-                    let on = self.selected & (1 << index) != 0;
-                    ui.text(
-                        label,
-                        Style::new()
-                            .grow(1)
-                            .basis(0)
-                            .center()
-                            .nowrap()
-                            .tag(self.tags[index])
-                            .text_align(TextAlign::Center)
-                            .background(if on { paper } else { ground })
-                            .color(if on { fg } else { muted }),
-                    );
-                }
-            },
-        )
+        let mut style = Style::new()
+            .height(self.height)
+            .stretch()
+            .bordered()
+            .color(edge)
+            .radius(4);
+        if self.grow {
+            style = style.grow(1).basis(0);
+        }
+        ui.row(style, |ui| {
+            for index in 0..self.len {
+                let on = self.selected & (1 << index) != 0;
+                ui.text(
+                    self.labels[index],
+                    Style::new()
+                        .grow(1)
+                        .basis(0)
+                        .center()
+                        .nowrap()
+                        .tag(self.tags[index])
+                        .text_align(TextAlign::Center)
+                        .background(if on { paper } else { ground })
+                        .color(if on { fg } else { muted }),
+                );
+            }
+        })
     }
 }
 

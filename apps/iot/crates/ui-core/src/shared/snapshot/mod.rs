@@ -14,9 +14,9 @@ use crate::shared::i18n::Lang;
 use crate::shared::model::DeviceState;
 use crate::shared::model::{
     AudioPhase, Backed, Backlight, CertificateState, Clipboard, ClockWrite, DeviceFacts,
-    DiagnosticsState, GlassBreath, Glow, Health, HttpState, InputMark, LinkMark, MAX_RECORDINGS,
-    PlaybackPhase, RecordingSummary, ServerState, SntpServer, SntpSync, SurfaceRole, TimeOfDay,
-    UtcOffset,
+    DiagnosticsState, GlassBreath, Glow, Health, HttpState, InputMark, LinkMark, LogConfig,
+    MAX_RECORDINGS, PlaybackPhase, RecordingSummary, ServerState, SntpServer, SntpSync,
+    SurfaceRole, TimeOfDay, UtcOffset,
 };
 use crate::shared::route::PageId;
 use crate::ui::ThemeId;
@@ -386,6 +386,7 @@ pub struct FrameSnapshot {
     pub aps: Option<ApList>,
     pub http: HttpState,
     pub server: ServerState,
+    pub log_config: LogConfig,
     pub certificate: CertificateState,
     pub diagnostics: DiagnosticsState,
     pub sensors: crate::shared::model::SensorSnapshot,
@@ -423,6 +424,7 @@ impl PartialEq for FrameSnapshot {
             && self.touch == other.touch
             && self.http == other.http
             && self.server == other.server
+            && self.log_config == other.log_config
             && self.diagnostics == other.diagnostics
             && self.certificate == other.certificate
             && self.link == other.link

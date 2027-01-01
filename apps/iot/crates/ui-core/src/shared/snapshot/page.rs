@@ -3,8 +3,8 @@
 use crate::drivers::http::URL_BYTES;
 use crate::light::Rgb;
 use crate::shared::model::{
-    FILE_NAME_BYTES, FILE_ROWS, FileError, FilePath, MonthDay, NetworkView, SNTP_SERVER_BYTES,
-    ScrollBarMode, TimeOfDay,
+    FILE_NAME_BYTES, FILE_ROWS, FileError, FilePath, LogConfig, MonthDay, NetworkView,
+    SNTP_SERVER_BYTES, ScrollBarMode, TimeOfDay,
 };
 use crate::shared::route::PageId;
 use crate::shared::ui::foundation::selection::Selection;
@@ -395,6 +395,9 @@ pub struct ServerSnapshot {
 /// The certificate names field's capacity: four 48-byte names plus separators.
 pub const NAMES_BYTES: usize = 200;
 
+/// The custom numeric input's capacity: five KiB digits plus slack.
+pub const LOG_INPUT_BYTES: usize = 8;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct SystemSnapshot {
     pub focused: bool,
@@ -403,6 +406,13 @@ pub struct SystemSnapshot {
     pub invalid: bool,
     pub confirm: bool,
     pub regen: bool,
+    pub log_editing: bool,
+    pub log_draft: Option<LogConfig>,
+    pub log_field: Option<u8>,
+    pub log_confirm: bool,
+    pub log_invalid: bool,
+    pub log_focused: bool,
+    pub log_text: Text<LOG_INPUT_BYTES>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -491,11 +501,27 @@ pub struct FilesSnapshot {
     pub focused: bool,
     pub invalid: bool,
     pub playing: Option<u8>,
+    /// The row whose swipe actions are showing, or the row being dragged/settled.
+    pub row_open: Option<u8>,
+    /// How far the content of `row_open` has slid left, in pixels.
+    pub row_reveal: i16,
+    pub row_drag: bool,
+    pub row_settle: bool,
+    /// The row whose long-press menu is open, and where the menu stands.
+    pub menu_row: Option<u8>,
+    pub menu_x: i16,
+    pub menu_y: i16,
+    pub marquee: bool,
+    pub marquee_offset: u16,
 }
 
 impl FilesSnapshot {
     pub fn rows(&self) -> &[FileRow] {
         &self.rows[..usize::from(self.row_count).min(FILE_ROWS)]
+    }
+
+    pub fn animating(&self) -> bool {
+        self.row_settle || self.marquee
     }
 }
 
@@ -740,6 +766,7 @@ impl PageSnapshot {
                 PageId::Advanced => self.advanced.autoplay,
                 PageId::Feedback => self.toast.open,
                 PageId::Planner => self.planner.dialog.moving,
+                PageId::Files => self.files.animating(),
                 _ => false,
             }
     }

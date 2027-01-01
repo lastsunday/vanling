@@ -79,7 +79,7 @@ impl LocalPage for ServerBody {
         } else {
             Msg::Off
         });
-        let has_tls = cfg!(feature = "tls");
+        let has_tls = snapshot.server.tls;
         let redirect_ready = has_tls && server.web.http && server.web.https;
         Body((
             Title(t(Msg::ServerTitle)),

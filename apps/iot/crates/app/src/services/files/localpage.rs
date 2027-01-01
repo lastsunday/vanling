@@ -10,13 +10,33 @@ use crate::shared::model::{
 use crate::shared::pages::files::{self, FileAction, TAG_FIELD, action_of};
 use crate::shared::snapshot::{FileDialog, FileRow, FilesSnapshot, PageSnapshot};
 use crate::shared::ui::interaction::controller::Controller;
+use crate::shared::ui::interaction::scroll::DRAG_SLOP;
 use crate::shared::ui::interaction::target::Target;
 use crate::shared::ui::widgets::dialog;
 use crate::shared::ui::widgets::keyboard::{self, Field};
+use iot_core::drivers::input::GestureEvent;
+use iot_core::ui::Layout;
 
 use super::super::{LocalPage, PageDescriptor, Repaint};
 use super::{FilesFailure, FilesPageListing, FilesService, join_visible};
 use iot_ui_core::shared::pages::gesture;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RowAxis {
+    Pending,
+    Horizontal,
+    Vertical,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct RowTouch {
+    id: u8,
+    row: u8,
+    x0: i16,
+    y0: i16,
+    base: i16,
+    axis: RowAxis,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct FilesPageState {
@@ -28,6 +48,17 @@ pub(super) struct FilesPageState {
     field: Field<FILE_NAME_BYTES>,
     invalid: bool,
     reload: Option<(FilePath, u16)>,
+    row_open: Option<u8>,
+    row_reveal: i16,
+    row_drag: bool,
+    row_settle: bool,
+    settle_to: i16,
+    menu_row: Option<u8>,
+    menu_x: i16,
+    menu_y: i16,
+    marquee_offset: u16,
+    marquee_ms: u16,
+    touch: Option<RowTouch>,
 }
 
 impl Default for FilesPageState {
@@ -41,6 +72,17 @@ impl Default for FilesPageState {
             field: Field::new(TAG_FIELD),
             invalid: false,
             reload: None,
+            row_open: None,
+            row_reveal: 0,
+            row_drag: false,
+            row_settle: false,
+            settle_to: 0,
+            menu_row: None,
+            menu_x: 0,
+            menu_y: 0,
+            marquee_offset: 0,
+            marquee_ms: 0,
+            touch: None,
         }
     }
 }
@@ -116,10 +158,309 @@ impl FilesPageState {
             focused: self.field.focused(),
             invalid: self.invalid,
             playing: self.listing.playing,
+            row_open: self.row_open,
+            row_reveal: self.row_reveal,
+            row_drag: self.row_drag,
+            row_settle: self.row_settle,
+            menu_row: self.menu_row,
+            menu_x: self.menu_x,
+            menu_y: self.menu_y,
+            marquee: self.marquee_active(),
+            marquee_offset: if self.marquee_active() {
+                self.marquee_offset
+            } else {
+                0
+            },
+        }
+    }
+
+    fn active_row(&self) -> Option<u8> {
+        self.row_open.or(self.menu_row)
+    }
+
+    fn row_overflow(&self, index: u8) -> i32 {
+        let Some(row) = self.row(index) else {
+            return 0;
+        };
+        files::name_overflow(row.name(), row.is_dir, row.size)
+    }
+
+    fn marquee_active(&self) -> bool {
+        self.active_row()
+            .is_some_and(|index| self.row_overflow(index) > 0)
+    }
+
+    fn reset_marquee(&mut self) {
+        self.marquee_offset = 0;
+        self.marquee_ms = 0;
+    }
+
+    fn close_menu(&mut self) {
+        self.menu_row = None;
+        self.menu_x = 0;
+        self.menu_y = 0;
+        self.reset_marquee();
+    }
+
+    fn reset_row(&mut self) {
+        self.row_open = None;
+        self.row_reveal = 0;
+        self.row_drag = false;
+        self.row_settle = false;
+        self.settle_to = 0;
+        self.touch = None;
+        self.reset_marquee();
+    }
+
+    fn close_overlays(&mut self) {
+        self.close_menu();
+        self.reset_row();
+    }
+
+    fn reveal_after(base: i16, dx: i32) -> i16 {
+        (i32::from(base) - dx).clamp(0, i32::from(files::ACTIONS_W)) as i16
+    }
+
+    fn start_row_drag(&mut self, row: u8, base: i16, dx: i32) {
+        if self.row_open != Some(row) {
+            self.reset_marquee();
+        }
+        self.row_open = Some(row);
+        self.row_reveal = Self::reveal_after(base, dx);
+        self.row_drag = true;
+        self.row_settle = false;
+        self.settle_to = 0;
+    }
+
+    fn finish_row(&mut self, row: u8, reveal: i16) {
+        let reveal = reveal.clamp(0, files::ACTIONS_W);
+        if self.row_open != Some(row) {
+            self.reset_marquee();
+        }
+        self.row_open = Some(row);
+        self.row_reveal = reveal;
+        self.row_drag = false;
+        self.touch = None;
+        let target = if reveal >= files::ACTIONS_W / 2 {
+            files::ACTIONS_W
+        } else {
+            0
+        };
+        self.settle_to = target;
+        if reveal == target {
+            self.row_settle = false;
+            if target == 0 {
+                self.row_open = None;
+                self.reset_marquee();
+            }
+        } else {
+            self.row_settle = true;
+        }
+    }
+
+    fn begin_rename(&mut self, index: u8) -> Option<BusinessIntent> {
+        let row = self.row(index)?;
+        let mut seed = [0u8; FILE_NAME_BYTES];
+        let name = row.name();
+        let len = name.len().min(FILE_NAME_BYTES);
+        seed[..len].copy_from_slice(&name[..len]);
+        self.open_editor(FileDialog::Rename(index), &seed[..len]);
+        None
+    }
+
+    fn begin_delete(&mut self, index: u8) -> Option<BusinessIntent> {
+        if self.row(index).is_some() {
+            self.close_overlays();
+            self.dialog = FileDialog::Delete(index);
+        }
+        None
+    }
+
+    fn raw_gesture(&mut self, event: &GestureEvent, layout: &Layout) -> bool {
+        if self.field.focused() || self.dialog != FileDialog::None || self.menu_row.is_some() {
+            return false;
+        }
+        match *event {
+            GestureEvent::Press { id, x, y } => {
+                self.touch = None;
+                let tag = layout.at(i32::from(x), i32::from(y)).unwrap_or(0);
+                let Some(row) = files::row_of_tag(tag) else {
+                    return false;
+                };
+                let base = if self.row_open == Some(row) {
+                    self.row_reveal
+                } else {
+                    0
+                };
+                self.touch = Some(RowTouch {
+                    id,
+                    row,
+                    x0: i16::try_from(x).unwrap_or(i16::MAX),
+                    y0: i16::try_from(y).unwrap_or(i16::MAX),
+                    base,
+                    axis: RowAxis::Pending,
+                });
+                true
+            }
+            GestureEvent::Drag { id, x, y, .. } => {
+                let Some(mut touch) = self.touch else {
+                    return false;
+                };
+                if touch.id != id {
+                    return false;
+                }
+                let dx = i32::from(x) - i32::from(touch.x0);
+                let dy = i32::from(y) - i32::from(touch.y0);
+                match touch.axis {
+                    RowAxis::Pending => {
+                        if dx.abs() < i32::from(DRAG_SLOP) && dy.abs() < i32::from(DRAG_SLOP) {
+                            return true;
+                        }
+                        if dx.abs() >= dy.abs() {
+                            touch.axis = RowAxis::Horizontal;
+                            self.touch = Some(touch);
+                            self.start_row_drag(touch.row, touch.base, dx);
+                        } else {
+                            touch.axis = RowAxis::Vertical;
+                            self.touch = Some(touch);
+                        }
+                        true
+                    }
+                    RowAxis::Horizontal => {
+                        self.start_row_drag(touch.row, touch.base, dx);
+                        true
+                    }
+                    RowAxis::Vertical => true,
+                }
+            }
+            GestureEvent::Swipe {
+                id,
+                x,
+                y,
+                end_x,
+                end_y,
+                ..
+            } => {
+                if let Some(touch) = self.touch.take() {
+                    if touch.id != id {
+                        return false;
+                    }
+                    let dx = i32::from(end_x) - i32::from(touch.x0);
+                    let dy = i32::from(end_y) - i32::from(touch.y0);
+                    match touch.axis {
+                        RowAxis::Vertical => return true,
+                        RowAxis::Pending if dx.abs() < dy.abs() => return true,
+                        RowAxis::Pending | RowAxis::Horizontal => {
+                            let reveal = Self::reveal_after(touch.base, dx);
+                            self.finish_row(touch.row, reveal);
+                            return true;
+                        }
+                    }
+                }
+                let dx = i32::from(end_x) - i32::from(x);
+                let dy = i32::from(end_y) - i32::from(y);
+                if dx == 0 || dx.abs() < dy.abs() {
+                    return false;
+                }
+                let tag = layout.at(i32::from(x), i32::from(y)).unwrap_or(0);
+                let Some(row) = files::row_of_tag(tag) else {
+                    return false;
+                };
+                let base = if self.row_open == Some(row) {
+                    self.row_reveal
+                } else {
+                    0
+                };
+                let reveal = Self::reveal_after(base, dx);
+                self.finish_row(row, reveal);
+                true
+            }
+            GestureEvent::Tap { id, x, y, .. } => {
+                if let Some(touch) = self.touch.take()
+                    && touch.id == id
+                    && touch.axis != RowAxis::Pending
+                {
+                    if touch.axis == RowAxis::Horizontal {
+                        let reveal = self.row_reveal;
+                        self.finish_row(touch.row, reveal);
+                    }
+                    return true;
+                }
+                let tag = layout.at(i32::from(x), i32::from(y)).unwrap_or(0);
+                let open = self.row_open.is_some() || self.row_reveal != 0;
+                if !open {
+                    return false;
+                }
+                self.reset_row();
+                !matches!(
+                    files::action_of(tag),
+                    Some(
+                        FileAction::Rename(_)
+                            | FileAction::Delete(_)
+                            | FileAction::Refresh
+                            | FileAction::Up
+                            | FileAction::NewFolder
+                            | FileAction::PrevPage
+                            | FileAction::NextPage,
+                    )
+                )
+            }
+            GestureEvent::LongPress { id: _, x, y, .. } => {
+                self.touch = None;
+                let tag = layout.at(i32::from(x), i32::from(y)).unwrap_or(0);
+                let Some(row) = files::row_of_tag(tag) else {
+                    return false;
+                };
+                self.close_overlays();
+                self.menu_row = Some(row);
+                self.menu_x = i16::try_from(x).unwrap_or(i16::MAX);
+                self.menu_y = i16::try_from(y).unwrap_or(i16::MAX);
+                true
+            }
+            GestureEvent::Ghost => false,
+        }
+    }
+
+    fn tick(&mut self, step_ms: u16) {
+        if self.row_settle && self.row_open.is_some() {
+            let step = i32::from(step_ms.max(1));
+            let delta = i32::from(self.settle_to) - i32::from(self.row_reveal);
+            let travel = step.min(delta.abs());
+            if delta > 0 {
+                self.row_reveal += travel as i16;
+            } else if delta < 0 {
+                self.row_reveal -= travel as i16;
+            }
+            if self.row_reveal == self.settle_to {
+                self.row_settle = false;
+                if self.settle_to == 0 {
+                    self.row_open = None;
+                    self.reset_marquee();
+                }
+            }
+        }
+        let Some(active) = self.active_row() else {
+            self.reset_marquee();
+            return;
+        };
+        if self.row_overflow(active) <= 0 {
+            self.marquee_offset = 0;
+            self.marquee_ms = 0;
+            return;
+        }
+        self.marquee_ms = self.marquee_ms.saturating_add(step_ms);
+        let span = self
+            .row(active)
+            .map(|row| files::marquee_span(row.name()))
+            .unwrap_or(1);
+        while self.marquee_ms >= files::MARQUEE_MS {
+            self.marquee_ms -= files::MARQUEE_MS;
+            self.marquee_offset = (self.marquee_offset + 1) % span;
         }
     }
 
     fn open_editor(&mut self, dialog: FileDialog, seed: &[u8]) {
+        self.close_overlays();
         self.dialog = dialog;
         self.field.set(seed);
         self.field.set_focused(true);
@@ -135,6 +476,7 @@ impl FilesPageState {
     }
 
     fn begin_list(&mut self, path: FilePath, cursor: u16) -> Command {
+        self.close_overlays();
         self.listing.path = path;
         self.listing.cursor = cursor;
         self.busy = true;
@@ -225,37 +567,62 @@ impl FilesPageState {
         }
     }
 
-    fn action(&mut self, tag: u16, _value: u16) -> Option<BusinessIntent> {
+    fn action(&mut self, tag: u16, value: u16) -> Option<BusinessIntent> {
         let action = action_of(tag)?;
         if self.busy && !matches!(action, FileAction::DialogCancel) {
             return None;
         }
         match action {
-            FileAction::Refresh => self.emit(FileIntent::Refresh),
-            FileAction::Up => self.emit(FileIntent::Up),
+            FileAction::Refresh => {
+                self.close_overlays();
+                self.emit(FileIntent::Refresh)
+            }
+            FileAction::Up => {
+                self.close_overlays();
+                self.emit(FileIntent::Up)
+            }
             FileAction::NewFolder => {
                 self.open_editor(FileDialog::NewFolder, b"");
                 None
             }
-            FileAction::PrevPage => self.emit(FileIntent::PrevPage),
-            FileAction::NextPage => self.emit(FileIntent::NextPage),
-            FileAction::Row(index) => (self.row(index).is_some())
-                .then(|| self.emit(FileIntent::Enter(index)))
-                .flatten(),
-            FileAction::Delete(index) => {
-                if self.row(index).is_some() {
-                    self.dialog = FileDialog::Delete(index);
-                }
-                None
+            FileAction::PrevPage => {
+                self.close_overlays();
+                self.emit(FileIntent::PrevPage)
             }
-            FileAction::Rename(index) => {
-                if let Some(row) = self.row(index) {
-                    let mut seed = [0u8; FILE_NAME_BYTES];
-                    let name = row.name();
-                    let len = name.len().min(FILE_NAME_BYTES);
-                    seed[..len].copy_from_slice(&name[..len]);
-                    self.open_editor(FileDialog::Rename(index), &seed[..len]);
+            FileAction::NextPage => {
+                self.close_overlays();
+                self.emit(FileIntent::NextPage)
+            }
+            FileAction::Row(index) => {
+                if self.row_open.is_some() {
+                    let same = self.row_open == Some(index) && self.row_reveal > 0;
+                    self.reset_row();
+                    if same {
+                        return None;
+                    }
                 }
+                if self.row(index).is_some() {
+                    self.emit(FileIntent::Enter(index))
+                } else {
+                    None
+                }
+            }
+            FileAction::Delete(index) => self.begin_delete(index),
+            FileAction::Rename(index) => {
+                self.close_overlays();
+                self.begin_rename(index)
+            }
+            FileAction::MenuRow => {
+                let row = self.menu_row;
+                self.close_menu();
+                match (row, value) {
+                    (Some(row), 0) => self.begin_rename(row),
+                    (Some(row), 1) => self.begin_delete(row),
+                    _ => None,
+                }
+            }
+            FileAction::MenuDismiss => {
+                self.close_menu();
                 None
             }
             FileAction::Field => None,
@@ -445,12 +812,14 @@ impl FilesService {
     }
 
     pub(super) fn request_reload_impl(&mut self) {
+        self.page.close_overlays();
         self.page.reload = Some((self.page.listing.path, self.page.listing.cursor));
         self.page.busy = true;
         self.page.error = None;
     }
 
     fn enter(&mut self) {
+        self.page.close_overlays();
         self.page.reload = Some((self.page.listing.path, self.page.listing.cursor));
         self.page.busy = true;
         self.page.error = None;
@@ -460,6 +829,7 @@ impl FilesService {
     fn leave(&mut self) {
         self.page.reload = None;
         self.page.close_editor();
+        self.page.close_overlays();
     }
 }
 
@@ -501,8 +871,17 @@ impl LocalPage for FilesService {
         state: &DeviceState,
         target: &Target,
     ) -> Option<BusinessIntent> {
+        if let iot_core::drivers::input::InputEvent::Gesture(event) = &op.event
+            && self.page.raw_gesture(event, target.layout())
+        {
+            return None;
+        }
         let intent = gesture::claim(op, target)?;
         self.page.event(intent, state)
+    }
+
+    fn tick(&mut self, step_ms: u16) {
+        self.page.tick(step_ms);
     }
 
     fn on_enter(&mut self) {

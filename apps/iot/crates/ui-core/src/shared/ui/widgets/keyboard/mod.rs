@@ -13,6 +13,6 @@ mod tests;
 
 pub use field::Field;
 pub use grid::{COLUMNS, H, KEY_H, KEYS, ROWS, TAG, key_at, key_centre, key_of, resolve};
-pub use render::{Keyboard, draw};
+pub use render::{Editor, Keyboard, draw};
 pub use text::{FIELD_BYTES, Mode, Text};
 pub(crate) use text::{Pending as TextPending, Shift as TextShift};

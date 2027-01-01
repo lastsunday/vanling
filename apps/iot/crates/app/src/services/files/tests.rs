@@ -5,16 +5,18 @@ use crate::shared::model::{
     Backed, DeviceState, FileCommand, FileError, FilePath, RecordingCommand, RecordingSummary,
 };
 use crate::shared::pages::files::{
-    TAG_FIELD, TAG_NEW, TAG_NEXT, TAG_PREV, TAG_REFRESH, TAG_UP, delete_tag, format_size,
-    rename_tag, row_tag,
+    self, ACTION_W, ACTIONS_W, TAG_FIELD, TAG_MENU, TAG_MENU_DISMISS, TAG_NEW, TAG_NEXT, TAG_PAGE,
+    TAG_PREV, TAG_REFRESH, TAG_UP, delete_tag, format_size, middle_fit, name_overflow, rename_tag,
+    row_tag,
 };
 use crate::shared::route::{Navigator, PageId};
 use crate::shared::snapshot::{FileDialog, FilesSnapshot, FrameSnapshot, PageSnapshot};
 use crate::shared::surface::{finish, headless};
 use crate::shared::ui::widgets::keyboard;
-use iot_core::drivers::input::{GestureEvent, InputEvent};
+use iot_core::drivers::input::{GestureEvent, InputEvent, SwipeDirection};
+use iot_core::ui::font::Metrics;
 use iot_core::ui::panel::{CONTENT_BOTTOM, PANEL_COLUMNS, TOUCH_MIN};
-use iot_core::ui::{Layout, PX, Rect};
+use iot_core::ui::{Layout, Rect};
 
 fn state(files: bool) -> DeviceState {
     DeviceState {
@@ -597,6 +599,115 @@ fn tap_tag(services: &mut Services, state: &DeviceState, tag: u16) -> Option<Bus
     )
 }
 
+fn row_centre(services: &Services, state: &DeviceState, index: u8) -> (u16, u16) {
+    let rect = layout_for(services, state)
+        .rect(row_tag(index))
+        .unwrap_or_else(|| panic!("row {index} is not declared"));
+    (
+        u16::try_from(rect.x + rect.w / 2).unwrap(),
+        u16::try_from(rect.y + rect.h / 2).unwrap(),
+    )
+}
+
+fn send_gesture(
+    services: &mut Services,
+    state: &DeviceState,
+    event: GestureEvent,
+) -> Option<BusinessIntent> {
+    let layout = layout_for(services, state);
+    let op = InputIntent {
+        source: 0,
+        event: InputEvent::Gesture(event),
+    };
+    services.on_input(&op, state, &layout)
+}
+
+fn drag_row(
+    services: &mut Services,
+    state: &DeviceState,
+    index: u8,
+    dx: i32,
+) -> Option<BusinessIntent> {
+    let (x, y) = row_centre(services, state, index);
+    send_gesture(services, state, GestureEvent::Press { id: 0, x, y });
+    let moved_x = u16::try_from(i32::from(x) + dx).expect("fixture stays on the panel");
+    let moved = send_gesture(
+        services,
+        state,
+        GestureEvent::Drag {
+            id: 0,
+            x: moved_x,
+            y,
+            at_ms: 20,
+        },
+    );
+    let lift = send_gesture(
+        services,
+        state,
+        GestureEvent::Tap {
+            id: 0,
+            x,
+            y,
+            held_ms: 80,
+            at_ms: 40,
+        },
+    );
+    moved.or(lift)
+}
+
+fn swipe_row(
+    services: &mut Services,
+    state: &DeviceState,
+    index: u8,
+    dx: i32,
+) -> Option<BusinessIntent> {
+    let (x, y) = row_centre(services, state, index);
+    send_gesture(services, state, GestureEvent::Press { id: 0, x, y });
+    let end_x = u16::try_from(i32::from(x) + dx).expect("fixture stays on the panel");
+    send_gesture(
+        services,
+        state,
+        GestureEvent::Swipe {
+            id: 0,
+            direction: if dx < 0 {
+                SwipeDirection::Left
+            } else {
+                SwipeDirection::Right
+            },
+            x,
+            y,
+            end_x,
+            end_y: y,
+            held_ms: 120,
+            distance_px: dx.unsigned_abs() as u16,
+            at_ms: 60,
+        },
+    )
+}
+
+fn open_row(services: &mut Services, state: &DeviceState, index: u8) {
+    swipe_row(services, state, index, -i32::from(ACTIONS_W));
+    let w = publish(&services.files);
+    assert_eq!(w.row_open, Some(index));
+    assert_eq!(w.row_reveal, ACTIONS_W);
+    assert!(!w.row_settle && !w.row_drag);
+}
+
+fn long_press_row(services: &mut Services, state: &DeviceState, index: u8) {
+    let (x, y) = row_centre(services, state, index);
+    send_gesture(services, state, GestureEvent::Press { id: 0, x, y });
+    send_gesture(
+        services,
+        state,
+        GestureEvent::LongPress {
+            id: 0,
+            x,
+            y,
+            held_ms: 600,
+        },
+    );
+}
+
 #[test]
 fn routed_taps_reach_rows_the_modal_answers_and_the_keyboard() {
     let state = state(true);
@@ -612,6 +723,7 @@ fn routed_taps_reach_rows_the_modal_answers_and_the_keyboard() {
         Some(BusinessIntent::Files(FileIntent::Enter(0)))
     );
 
+    open_row(&mut services, &state, 1);
     assert_eq!(tap_tag(&mut services, &state, delete_tag(1)), None);
     assert_eq!(publish(&services.files).dialog, FileDialog::Delete(1));
     let layout = layout_for(&services, &state);
@@ -671,8 +783,8 @@ fn assert_fits(services: &Services, state: &DeviceState, label: &str) {
         assert!(
             rect.x >= 0
                 && rect.y >= 0
-                && rect.x + rect.w <= PANEL_COLUMNS as i32 * PX
-                && rect.y + rect.h <= CONTENT_BOTTOM as i32 * PX,
+                && rect.x + rect.w <= PANEL_COLUMNS as i32
+                && rect.y + rect.h <= CONTENT_BOTTOM as i32,
             "{label}: {rect:?} leaves the panel"
         );
     }
@@ -723,6 +835,8 @@ fn the_files_page_fits_every_browser_state_and_editor() {
         0,
         1,
     ));
+    open_row(&mut services, &state, 0);
+    assert_fits(&services, &state, "row open");
     tap_tag(&mut services, &state, delete_tag(0));
     assert_fits(&services, &state, "delete dialog");
     let dialog_rect = layout_for(&services, &state)
@@ -747,6 +861,63 @@ fn the_files_page_fits_every_browser_state_and_editor() {
     key(&mut services.files, &state, Key::Cancel);
     assert!(publish(&services.files).invalid);
     assert_fits(&services, &state, "invalid editor");
+}
+
+#[test]
+fn the_files_editor_docks_the_field_above_an_opaque_keyboard() {
+    use crate::shared::ui::foundation::theme::Theme;
+    use iot_core::light::rgb565;
+    use iot_core::ui::panel::PANEL_COLUMNS;
+
+    let accent = rgb565(Theme::PANEL.accent.rgb888());
+    let danger = rgb565(Theme::PANEL.danger.rgb888());
+    for invalid in [false, true] {
+        let state = state(true);
+        let mut services = Services::default();
+        services.files.apply_listing(listing("", &[], 0, 0));
+        assert_eq!(tap_tag(&mut services, &state, TAG_NEW), None);
+        if invalid {
+            key(&mut services.files, &state, Key::Char(b'/'));
+            key(&mut services.files, &state, Key::Cancel);
+            assert!(publish(&services.files).invalid);
+            assert!(publish(&services.files).focused);
+        }
+        let snapshot = FrameSnapshot {
+            page: PageId::Files,
+            backed: state.backed,
+            pages: services.snapshot(PageId::Files),
+            ..FrameSnapshot::default()
+        };
+        let layout = layout_for(&services, &state);
+        let field = layout.rect(TAG_FIELD).expect("the input field");
+        let keys = layout.rect(keyboard::TAG).expect("the keyboard");
+        assert_eq!(field.y, 8, "the input band starts below the top margin");
+        assert_eq!(field.h, 44, "the field stays one touch target tall");
+        assert_eq!(field.bottom(), keys.y, "the field sits on the keyboard");
+        assert_eq!(keys.h, i32::from(keyboard::H));
+        assert_eq!(keys.bottom(), CONTENT_BOTTOM as i32);
+        assert_eq!(keys.x, 0);
+        assert_eq!(keys.w, PANEL_COLUMNS as i32);
+
+        let frame = crate::services::tests::render_snapshot(&snapshot, false);
+        let pixel = |x: i32, y: i32| {
+            let at = (y as usize * PANEL_COLUMNS + x as usize) * 2;
+            u16::from_be_bytes([frame[at], frame[at + 1]])
+        };
+        let border = if invalid { danger } else { accent };
+        assert_eq!(
+            pixel(field.x + 10, field.y),
+            border,
+            "the field border follows the validity state"
+        );
+        for y in keys.y..keys.bottom() {
+            for x in keys.x..keys.right() {
+                let color = pixel(x, y);
+                assert_ne!(color, accent, "({x}, {y}) leaked the focused border");
+                assert_ne!(color, danger, "({x}, {y}) leaked the invalid border");
+            }
+        }
+    }
 }
 
 #[test]
@@ -803,19 +974,389 @@ fn the_files_page_rows_and_controls_are_touch_sized() {
     for index in 0..3u8 {
         let name = layout.rect(row_tag(index)).expect("row is laid out");
         assert!(name.h >= TOUCH_MIN as i32, "row {index} is {} high", name.h);
-        for tag in [rename_tag(index), delete_tag(index)] {
-            let rect = layout.rect(tag).expect("row action is laid out");
-            assert!(
-                rect.w >= TOUCH_MIN as i32 && rect.h >= TOUCH_MIN as i32,
-                "row {index} action {tag} is {}x{}",
-                rect.w,
-                rect.h
-            );
-        }
+        assert!(layout.rect(rename_tag(index)).is_none());
+        assert!(layout.rect(delete_tag(index)).is_none());
     }
+    let mut services = services;
+    open_row(&mut services, &state, 0);
+    let layout = layout_for(&services, &state);
+    for tag in [rename_tag(0), delete_tag(0)] {
+        let rect = layout.rect(tag).expect("row action is laid out");
+        assert_eq!(rect.w, i32::from(ACTION_W));
+        assert!(
+            rect.w >= TOUCH_MIN as i32 && rect.h >= TOUCH_MIN as i32,
+            "action {tag} is {}x{}",
+            rect.w,
+            rect.h
+        );
+    }
+    assert!(layout.rect(rename_tag(1)).is_none());
+}
+
+#[test]
+fn compact_files_toolbar_groups_controls_without_leaving_the_panel() {
+    let state = state(true);
+    let mut services = Services::default();
+    services.files.apply_listing(listing(
+        "",
+        &[
+            row("a.txt", false, 1, false),
+            row("b.txt", false, 2, false),
+            row("c.txt", false, 3, false),
+        ],
+        3,
+        14,
+    ));
+    let layout = layout_for(&services, &state);
+    let tags = [TAG_UP, TAG_NEW, TAG_PREV, TAG_PAGE, TAG_NEXT, TAG_REFRESH];
+    let rects: Vec<Rect> = tags
+        .into_iter()
+        .map(|tag| {
+            layout
+                .rect(tag)
+                .unwrap_or_else(|| panic!("tag {tag} missing"))
+        })
+        .collect();
+    let top = rects[0].y;
+    for rect in &rects {
+        assert_eq!(rect.y, top);
+        assert_eq!(rect.h, i32::from(files::TOOLBAR_H));
+    }
+    for pair in rects.windows(2) {
+        assert!(
+            pair[0].right() <= pair[1].x,
+            "{:?} overlaps {:?}",
+            pair[0],
+            pair[1]
+        );
+    }
+    let page = layout.rect(TAG_PAGE).expect("page indicator");
+    assert!(page.w > 0);
+    let row = layout.rect(row_tag(0)).expect("first row");
+    assert_eq!(rects[0].x, row.x);
+    assert_eq!(rects[5].right(), row.right());
+    let list_bottom = layout.rect(row_tag(2)).expect("last row").bottom();
+    assert!(top >= list_bottom);
+    assert!(row.right() <= PANEL_COLUMNS as i32);
 }
 
 #[test]
 fn the_files_page_declaration_fits_every_language() {
     crate::services::testkit::assert_single_declaration::<FilesService>(PageId::Files);
+}
+
+#[test]
+fn a_swipe_snaps_at_half_and_the_snapshot_carries_the_row_state() {
+    let state = state(true);
+    let mut services = Services::default();
+    services.files.apply_listing(listing(
+        "",
+        &[
+            row("a.txt", false, 1, false),
+            row("b.txt", false, 2, false),
+            row("c.txt", false, 3, false),
+        ],
+        0,
+        3,
+    ));
+
+    let (x, y) = row_centre(&services, &state, 0);
+    send_gesture(&mut services, &state, GestureEvent::Press { id: 0, x, y });
+    send_gesture(
+        &mut services,
+        &state,
+        GestureEvent::Drag {
+            id: 0,
+            x: u16::try_from(i32::from(x) - 40).unwrap(),
+            y,
+            at_ms: 20,
+        },
+    );
+    let dragging = publish(&services.files);
+    assert_eq!(dragging.row_open, Some(0));
+    assert_eq!(dragging.row_reveal, 40);
+    assert!(dragging.row_drag);
+    assert!(!dragging.row_settle);
+    assert!(!dragging.animating());
+
+    send_gesture(
+        &mut services,
+        &state,
+        GestureEvent::Tap {
+            id: 0,
+            x,
+            y,
+            held_ms: 80,
+            at_ms: 40,
+        },
+    );
+    let settling = publish(&services.files);
+    assert!(!settling.row_drag);
+    assert!(settling.row_settle);
+    assert_eq!(settling.row_open, Some(0));
+    assert!(settling.animating());
+    services.tick(PageId::Files, 60);
+    let closed = publish(&services.files);
+    assert_eq!(closed.row_open, None);
+    assert_eq!(closed.row_reveal, 0);
+    assert!(!closed.row_settle);
+
+    drag_row(&mut services, &state, 0, -70);
+    let opening = publish(&services.files);
+    assert_eq!(opening.row_open, Some(0));
+    assert_eq!(opening.row_reveal, 70);
+    assert!(opening.row_settle);
+    services.tick(PageId::Files, 100);
+    let open = publish(&services.files);
+    assert_eq!(open.row_open, Some(0));
+    assert_eq!(open.row_reveal, ACTIONS_W);
+    assert!(!open.row_settle);
+    assert!(!open.animating());
+}
+
+#[test]
+fn swiping_another_row_closes_the_open_one_and_closing_gestures_clear_it() {
+    let state = state(true);
+    let mut services = Services::default();
+    services.files.apply_listing(listing(
+        "",
+        &[
+            row("a.txt", false, 1, false),
+            row("b.txt", false, 2, false),
+            row("c.txt", false, 3, false),
+        ],
+        0,
+        6,
+    ));
+
+    open_row(&mut services, &state, 0);
+    open_row(&mut services, &state, 1);
+    let w = publish(&services.files);
+    assert_eq!(w.row_open, Some(1));
+    assert_eq!(w.row_reveal, ACTIONS_W);
+
+    // A tap elsewhere closes the row without firing what lies beneath.
+    let (x, y) = row_centre(&services, &state, 1);
+    let _ = (x, y);
+    assert_eq!(tap_point(&mut services, &state, 140, 40), None);
+    assert_eq!(publish(&services.files).row_open, None);
+
+    // Tapping another row only dismisses the open action strip.
+    open_row(&mut services, &state, 0);
+    let (x, y) = row_centre(&services, &state, 2);
+    assert_eq!(tap_point(&mut services, &state, x, y), None);
+    let w = publish(&services.files);
+    assert_eq!(w.row_open, None);
+    assert_eq!(w.row_reveal, 0);
+
+    // Turning the page closes the open row before emitting.
+    open_row(&mut services, &state, 0);
+    assert_eq!(
+        tap_tag(&mut services, &state, TAG_NEXT),
+        Some(BusinessIntent::Files(FileIntent::NextPage))
+    );
+    assert_eq!(publish(&services.files).row_open, None);
+
+    // Refreshing does too.
+    open_row(&mut services, &state, 0);
+    assert_eq!(
+        tap_tag(&mut services, &state, TAG_REFRESH),
+        Some(BusinessIntent::Files(FileIntent::Refresh))
+    );
+    assert_eq!(publish(&services.files).row_open, None);
+
+    // A right swipe on the content slides it closed.
+    open_row(&mut services, &state, 0);
+    swipe_row(&mut services, &state, 0, i32::from(ACTIONS_W));
+    let w = publish(&services.files);
+    assert_eq!(w.row_open, None);
+    assert_eq!(w.row_reveal, 0);
+}
+
+#[test]
+fn action_tags_appear_only_at_full_reveal_and_rename_uses_the_row() {
+    let state = state(true);
+    let mut services = Services::default();
+    services.files.apply_listing(listing(
+        "",
+        &[row("a.txt", false, 1, false), row("b.txt", false, 2, false)],
+        0,
+        2,
+    ));
+    let closed = layout_for(&services, &state);
+    assert_eq!(
+        closed.rect(row_tag(0)),
+        Some(closed.rect(row_tag(0)).unwrap())
+    );
+    assert!(closed.rect(rename_tag(0)).is_none());
+    assert!(closed.rect(delete_tag(0)).is_none());
+
+    // Partial reveal paints the strip without declaring either action tag.
+    let (x, y) = row_centre(&services, &state, 0);
+    send_gesture(&mut services, &state, GestureEvent::Press { id: 0, x, y });
+    send_gesture(
+        &mut services,
+        &state,
+        GestureEvent::Drag {
+            id: 0,
+            x: u16::try_from(i32::from(x) - 30).unwrap(),
+            y,
+            at_ms: 20,
+        },
+    );
+    let partial = layout_for(&services, &state);
+    assert!(partial.rect(rename_tag(0)).is_none());
+    assert!(partial.rect(delete_tag(0)).is_none());
+    send_gesture(
+        &mut services,
+        &state,
+        GestureEvent::Tap {
+            id: 0,
+            x,
+            y,
+            held_ms: 80,
+            at_ms: 40,
+        },
+    );
+    services.tick(PageId::Files, 60);
+
+    open_row(&mut services, &state, 0);
+    let open = layout_for(&services, &state);
+    assert!(open.rect(rename_tag(0)).is_some());
+    assert!(open.rect(delete_tag(0)).is_some());
+    assert!(open.rect(rename_tag(1)).is_none());
+    assert!(open.rect(delete_tag(1)).is_none());
+
+    assert_eq!(tap_tag(&mut services, &state, rename_tag(0)), None);
+    let w = publish(&services.files);
+    assert!(w.focused);
+    assert_eq!(w.dialog, FileDialog::Rename(0));
+    assert_eq!(w.text.as_bytes(), b"a.txt");
+    assert_eq!(w.row_open, None);
+}
+
+#[test]
+fn long_press_opens_the_same_rename_and_delete_menu() {
+    let state = state(true);
+    let mut services = Services::default();
+    services.files.apply_listing(listing(
+        "",
+        &[row("a.txt", false, 1, false), row("b.txt", false, 2, false)],
+        0,
+        2,
+    ));
+
+    long_press_row(&mut services, &state, 1);
+    let w = publish(&services.files);
+    assert_eq!(w.menu_row, Some(1));
+    assert!(w.marquee == false);
+    let layout = layout_for(&services, &state);
+    let card = layout.rect(TAG_MENU).expect("menu card is laid out");
+    assert_eq!(
+        layout.rect(TAG_MENU_DISMISS),
+        Some(Rect::new(0, 0, PANEL_COLUMNS as i32, CONTENT_BOTTOM as i32))
+    );
+    assert_eq!(
+        tap_point(
+            &mut services,
+            &state,
+            u16::try_from(card.x + card.w / 2).unwrap(),
+            u16::try_from(card.y + 25).unwrap(),
+        ),
+        None
+    );
+    let w = publish(&services.files);
+    assert_eq!(w.menu_row, None);
+    assert!(w.focused);
+    assert_eq!(w.dialog, FileDialog::Rename(1));
+    assert_eq!(w.text.as_bytes(), b"b.txt");
+    let _ = key(&mut services.files, &state, Key::Cancel);
+    let _ = key(&mut services.files, &state, Key::Cancel);
+    assert!(!publish(&services.files).focused);
+
+    long_press_row(&mut services, &state, 0);
+    let layout = layout_for(&services, &state);
+    let card = layout.rect(TAG_MENU).expect("menu card is laid out");
+    assert_eq!(
+        tap_point(
+            &mut services,
+            &state,
+            u16::try_from(card.x + card.w / 2).unwrap(),
+            u16::try_from(card.y + 69).unwrap(),
+        ),
+        None
+    );
+    let w = publish(&services.files);
+    assert_eq!(w.menu_row, None);
+    assert_eq!(w.dialog, FileDialog::Delete(0));
+
+    // Cancel the confirmation, then dismiss the menu by tapping outside the card.
+    let layout = layout_for(&services, &state);
+    let layer = layout
+        .rect(crate::shared::pages::files::TAG_DIALOG)
+        .unwrap();
+    let card = crate::shared::ui::widgets::dialog::card(layer);
+    assert_eq!(
+        tap_point(
+            &mut services,
+            &state,
+            u16::try_from(card.x + card.w / 4).unwrap(),
+            u16::try_from(card.bottom() - 10).unwrap(),
+        ),
+        None
+    );
+    assert_eq!(publish(&services.files).dialog, FileDialog::None);
+    long_press_row(&mut services, &state, 0);
+    assert_eq!(publish(&services.files).menu_row, Some(0));
+    assert_eq!(tap_point(&mut services, &state, 2, 2), None);
+    assert_eq!(publish(&services.files).menu_row, None);
+    assert_eq!(publish(&services.files).dialog, FileDialog::None);
+}
+
+#[test]
+fn compact_row_typography_fits_maximum_name_lengths() {
+    let state = state(true);
+    let mut services = Services::default();
+    let long = "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW";
+    let other = "MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM.log";
+    services.files.apply_listing(listing(
+        "",
+        &[
+            row(long, false, 1, false),
+            row("note.txt", false, 2, false),
+            row(other, false, 3, false),
+        ],
+        0,
+        3,
+    ));
+    assert_eq!(files::NAME_FONT, Metrics::ROOT as u16);
+    assert_eq!(long.len(), crate::shared::model::FILE_NAME_BYTES);
+    assert_eq!(name_overflow(long.as_bytes(), false, 1), 0);
+    assert_eq!(name_overflow(b"note.txt", false, 2), 0);
+
+    let clipped = b"WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW.txt";
+    assert!(name_overflow(clipped, false, 1) > 0);
+    let metrics = Metrics::at(files::NAME_FONT);
+    let (head, tail, truncated) = middle_fit(clipped, 120, metrics);
+    assert!(truncated);
+    assert!(head > 0);
+    assert!(clipped[tail..].ends_with(b".txt"));
+
+    let idle = publish(&services.files);
+    assert!(!idle.marquee);
+    assert_eq!(idle.marquee_offset, 0);
+    services.tick(PageId::Files, 90);
+    assert_eq!(publish(&services.files).marquee_offset, 0);
+
+    open_row(&mut services, &state, 0);
+    assert!(!publish(&services.files).marquee);
+    services.tick(PageId::Files, 90);
+    let offset = publish(&services.files).marquee_offset;
+    assert_eq!(offset, 0);
+    open_row(&mut services, &state, 2);
+    assert!(!publish(&services.files).marquee);
+    services.tick(PageId::Files, 90);
+    assert_eq!(publish(&services.files).marquee_offset, 0);
+    tap_point(&mut services, &state, 140, 40);
+    assert_eq!(publish(&services.files).row_open, None);
 }

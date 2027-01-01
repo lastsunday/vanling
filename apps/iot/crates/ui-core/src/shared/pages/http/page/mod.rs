@@ -262,14 +262,14 @@ impl LocalPage for HttpBody {
         let lang = snapshot.lang;
         let t = move |msg: Msg| msg.bytes(lang);
         let w = &snapshot.pages.http_page;
-        Body(Either::new(
+        Either::new(
             !w.focused,
-            (
+            Body((
                 Title(t(Msg::PageHttp)),
                 Scroller::new(snapshot.pages.scroll.first(), controls(snapshot, w, lang)),
-            ),
-            editor(w),
-        ))
+            )),
+            editor(w, lang),
+        )
     }
 }
 
@@ -401,14 +401,21 @@ fn table_paint(http: HttpState, theme: Theme, frame: u8) -> impl Children {
     )
 }
 
-fn editor(w: &HttpSnapshot) -> impl Children {
-    (
+fn editor(w: &HttpSnapshot, lang: Lang) -> impl Children {
+    let hint: &'static [u8] = if w.invalid {
+        b"HTTP ERR URL"
+    } else {
+        Msg::HttpUrl.bytes(lang)
+    };
+    keyboard::Editor::new(
         page::Fit(
             TextField::new(w.text.as_bytes())
                 .tag(Action::Field.tag())
-                .caret(w.text.cursor()),
+                .caret(w.text.cursor())
+                .hint(hint)
+                .invalid(w.invalid),
         ),
-        page::Fit(keyboard::Keyboard::new(w.text).z(10).docked()),
+        w.text,
     )
 }
 
@@ -502,5 +509,42 @@ fn report_color(report: FetchReport, theme: &Theme) -> Color {
     match report {
         FetchReport::Done { .. } => theme.success,
         FetchReport::Failed(_) => theme.danger,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::shared::route::PageId;
+    use crate::shared::surface::{finish, headless};
+    use crate::ui::panel::CONTENT_BOTTOM;
+
+    #[test]
+    fn the_url_editor_docks_the_field_above_the_keyboard() {
+        for invalid in [false, true] {
+            let snapshot = FrameSnapshot {
+                page: PageId::Http,
+                pages: PageSnapshot {
+                    http_page: HttpSnapshot {
+                        focused: true,
+                        invalid,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let mut ui = headless();
+            HttpPage::view(&snapshot, &mut ui);
+            finish(&mut ui);
+            let layout = ui.geometry();
+            let field = layout.rect(Action::Field.tag()).expect("the url field");
+            let keys = layout.rect(keyboard::TAG).expect("the keyboard");
+            assert_eq!(field.y, 8);
+            assert_eq!(field.h, 44);
+            assert_eq!(field.bottom(), keys.y);
+            assert_eq!(keys.h, i32::from(keyboard::H));
+            assert_eq!(keys.bottom(), CONTENT_BOTTOM as i32);
+        }
     }
 }

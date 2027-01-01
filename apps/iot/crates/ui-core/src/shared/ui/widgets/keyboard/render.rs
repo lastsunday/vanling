@@ -1,5 +1,5 @@
-use crate::ui::panel::{GLYPH, LINE};
-use crate::ui::{Canvas, NodeId, Rect, Style, Ui, Widget};
+use crate::ui::panel::{GLYPH, LINE, MARGIN};
+use crate::ui::{Canvas, Children, NodeId, Rect, Style, Ui, Widget};
 
 use crate::shared::intent::Key;
 use crate::shared::intent::Layer;
@@ -10,52 +10,64 @@ use crate::shared::ui::widgets::paint;
 use super::grid::{COLUMNS, H, KEY_H, KEYS, TAG, key_of, key_width};
 use super::text::Text;
 
+/// Docked editing surface: an input band above a four-row keyboard. Both are laid-out
+/// siblings, so the keyboard takes its own space instead of floating over the field.
+pub struct Editor<C, const N: usize> {
+    input: C,
+    text: Text<N>,
+}
+
+impl<C, const N: usize> Editor<C, N> {
+    pub const fn new(input: C, text: Text<N>) -> Self {
+        Self { input, text }
+    }
+}
+
+impl<C: Children, const N: usize> Widget for Editor<C, N> {
+    fn build(self, ui: &mut Ui<'_, '_>) -> NodeId {
+        let ground = ui.color(Theme::of(ui.screen().theme).ground);
+        let width = ui.viewport().width as i16;
+        ui.column(Style::new().stretch().grow(1).background(ground), |ui| {
+            ui.column(
+                Style::new()
+                    .stretch()
+                    .grow(1)
+                    .basis(0)
+                    .padding(MARGIN as i16, 8, 0, 0),
+                |ui| {
+                    self.input.build(ui);
+                },
+            );
+            ui.add(Keyboard::new(self.text).width(width));
+        })
+    }
+}
+
 /// The grid as a widget: it owns its slot, height, layer and painter. The page only hands it
 /// the text and the column width.
 pub struct Keyboard<const N: usize> {
     text: Text<N>,
     width: i16,
-    z: u8,
-    docked: bool,
 }
 
 impl<const N: usize> Keyboard<N> {
     pub const fn new(text: Text<N>) -> Self {
-        Self {
-            text,
-            width: 0,
-            z: 0,
-            docked: false,
-        }
+        Self { text, width: 0 }
     }
 
     pub const fn width(mut self, width: i16) -> Self {
         self.width = width;
         self
     }
-
-    pub const fn z(mut self, z: u8) -> Self {
-        self.z = z;
-        self
-    }
-
-    /// Pins the grid to the bottom of its parent instead of leaving it in the flow.
-    pub const fn docked(mut self) -> Self {
-        self.docked = true;
-        self
-    }
 }
 
 impl<const N: usize> Widget for Keyboard<N> {
     fn build(self, ui: &mut Ui<'_, '_>) -> NodeId {
-        let mut style = Style::new()
-            .height(H)
-            .tag(TAG)
-            .interact(role::KEYBOARD, self.text.layer().code(), 0)
-            .z_index(self.z);
-        if self.docked {
-            style = style.absolute().left(0).bottom(0);
-        }
+        let mut style =
+            Style::new()
+                .height(H)
+                .tag(TAG)
+                .interact(role::KEYBOARD, self.text.layer().code(), 0);
         if self.width > 0 {
             style = style.width(self.width);
         }
@@ -67,6 +79,8 @@ impl<const N: usize> Widget for Keyboard<N> {
 
 /// Draws the grid the hit test reads. Every cell is one key.
 pub fn draw<const N: usize>(canvas: &mut Canvas<'_>, rect: Rect, text: Text<N>, theme: &Theme) {
+    canvas.set_color(Some(theme.surface));
+    canvas.fill_rect(rect);
     let width = key_width(rect);
     let cycling = text.cycling();
     let ime_face = text.script_face();
@@ -104,6 +118,9 @@ pub fn draw<const N: usize>(canvas: &mut Canvas<'_>, rect: Rect, text: Text<N>, 
             canvas.draw_text(&run[index..=index], left + index * GLYPH, run_top);
         }
     }
+    canvas.set_color(Some(theme.outline));
+    canvas.fill_rect(Rect::new(rect.x, rect.y, rect.w, 1));
+    canvas.set_color(None);
 }
 
 fn centre(canvas: &Canvas<'_>, run: &[u8], rect: Rect) -> usize {

@@ -66,6 +66,7 @@ Edition 2024 / Mantine v9 / zod v4 / `@vitejs/plugin-react-oxc` / sherpa-onnx / 
 - **路由**: `create_routes(state)` → `OpenApiRouter`，经 `create_router` 的 `setup_*` 注册；禁止直接挂载主路由
 - **AI 模块**: `XxxManager::init(config).await` 初始化 → `global().default()` 取用；禁止 `new()` 直接实例化
 - **日志**: tracing 必带 `component` + `event`，格式 `tracing::info!(component = "x", event = "y", key = %v, "msg")`；行格式 `[<组件> msg] component=x event=y [session_id=…]`；console→`FmtSpan::NONE`、file→`FmtSpan::CLOSE`；禁 `#[instrument]`/`println!()`
+- **界面组件**: 改界面前先查现有组件：设备侧看 `apps/iot/crates/ui-core/src/shared/ui/widgets/` 与 `shared/page.rs`，网页侧看 `@mantine/core` 及 `apps/iot-ui/src/components/`、`apps/server-ui/src/components/`；能复用就不自绘或新建，自绘/新建须说明现有组件为何不适用
 - **测试**: `apps/server/api/tests/` 按功能分类；每次修改增/改对应测试
 - **注释与证据**: 判据是 reviewer 会不会在此提问；不复述名字/类型/值/文件名。`//!` ≤3 行、`///` 一句话、`//` 只写 Why 与当前硬约束，超 3 行的论证搬 `records/`。`# Safety`、`// SAFETY:`、hazard 与已知限制只可收紧、不可删除；不写历史叙事。
 - **IoT 分层与服务**: `iot-core → iot-chip-esp → iot-bsp-esp → iot-app`，接线只在 bsp 板模块（`Board::new` 固定引脚、业务零引脚号）；`services/` 只有 Page 与 Service，跨页只走 `BusinessIntent`。见 `iot/architecture.md`

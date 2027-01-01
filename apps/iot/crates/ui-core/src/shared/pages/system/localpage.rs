@@ -7,21 +7,27 @@ pub use crate::drivers::network::LinkStatus;
 pub use crate::provision::{MAC_TEXT_BYTES, mac_text};
 pub use crate::ui::panel::{LINE, TOUCH_MIN};
 pub use crate::ui::text::{Fmt, format_ipv4, format_tenths, format_u16, format_u32, write_u64};
-pub use crate::ui::{Canvas, Children, Either, Rect, Row, Style};
+pub use crate::ui::{Canvas, Children, Each, Either, Rect, Row, Style, Text, Widget, Wrap};
 
 pub use crate::shared::i18n::{Lang, Msg};
-pub use crate::shared::intent::{BusinessIntent, CertificateIntent, SystemIntent};
-pub use crate::shared::model::{CertificateState, DeviceFacts, DiagnosticsState, ServerState};
+pub use crate::shared::intent::{
+    BusinessIntent, CertificateIntent, GestureIntent, Key, SystemIntent,
+};
+pub use crate::shared::model::{
+    CertificateState, DeviceFacts, DiagnosticsState, LogConfig, ServerState,
+};
 pub use crate::shared::model::{DeviceState, fingerprint_text};
 pub use crate::shared::page::{self, Body, Caption, Fit, Scroller, Section, Title, theme};
 pub use crate::shared::snapshot::{
-    FrameSnapshot, NAMES_BYTES, PageContext, PageSnapshot, SystemSnapshot,
+    FrameSnapshot, LOG_INPUT_BYTES, NAMES_BYTES, PageContext, PageSnapshot, SystemSnapshot,
 };
 pub use crate::shared::ui::foundation::tag::Tag;
 pub use crate::shared::ui::foundation::theme::{ButtonKind, CORNER, Theme};
-pub use crate::shared::ui::interaction::controller::Controller;
+pub use crate::shared::ui::interaction::controller::{Controller, EventResult};
 pub use crate::shared::ui::widgets::keyboard::{self, Field};
-pub use crate::shared::ui::widgets::{Button, Dialog, Paint, TextField, dialog};
+pub use crate::shared::ui::widgets::{
+    Button, Dialog, Paint, Switch, TextField, ToggleGroup, dialog,
+};
 
 pub use crate::shared::pages::layer::{LocalPage, PageDescriptor, Repaint, ScrollPage, Service};
 
@@ -33,11 +39,259 @@ pub const API_ROWS: i16 = 5;
 pub const NAMES_H: i16 = TOUCH_MIN as i16;
 pub const FINGERPRINT_HALF: usize = 48;
 
+const LOG_FLUSH_PRESETS: [LogPreset; 6] = [
+    LogPreset {
+        label: b"5",
+        value: 5,
+    },
+    LogPreset {
+        label: b"10",
+        value: 10,
+    },
+    LogPreset {
+        label: b"30",
+        value: 30,
+    },
+    LogPreset {
+        label: b"60",
+        value: 60,
+    },
+    LogPreset {
+        label: b"300",
+        value: 300,
+    },
+    LogPreset {
+        label: b"600",
+        value: 600,
+    },
+];
+const LOG_SEGMENT_PRESETS: [LogPreset; 7] = [
+    LogPreset {
+        label: b"64",
+        value: 64 * 1024,
+    },
+    LogPreset {
+        label: b"128",
+        value: 128 * 1024,
+    },
+    LogPreset {
+        label: b"256",
+        value: 256 * 1024,
+    },
+    LogPreset {
+        label: b"512",
+        value: 512 * 1024,
+    },
+    LogPreset {
+        label: b"1024",
+        value: 1024 * 1024,
+    },
+    LogPreset {
+        label: b"2048",
+        value: 2048 * 1024,
+    },
+    LogPreset {
+        label: b"4096",
+        value: 4096 * 1024,
+    },
+];
+const LOG_TOTAL_PRESETS: [LogPreset; 7] = [
+    LogPreset {
+        label: b"256",
+        value: 256 * 1024,
+    },
+    LogPreset {
+        label: b"512",
+        value: 512 * 1024,
+    },
+    LogPreset {
+        label: b"1024",
+        value: 1024 * 1024,
+    },
+    LogPreset {
+        label: b"2048",
+        value: 2048 * 1024,
+    },
+    LogPreset {
+        label: b"4096",
+        value: 4096 * 1024,
+    },
+    LogPreset {
+        label: b"8192",
+        value: 8192 * 1024,
+    },
+    LogPreset {
+        label: b"16384",
+        value: 16384 * 1024,
+    },
+];
+const LOG_RETENTION_PRESETS: [LogPreset; 5] = [
+    LogPreset {
+        label: b"1",
+        value: 1,
+    },
+    LogPreset {
+        label: b"7",
+        value: 7,
+    },
+    LogPreset {
+        label: b"30",
+        value: 30,
+    },
+    LogPreset {
+        label: b"90",
+        value: 90,
+    },
+    LogPreset {
+        label: b"365",
+        value: 365,
+    },
+];
+
+pub const LOG_ROWS: i16 = 5;
+pub const LOG_SUMMARY_H: i16 = LOG_ROWS * ROW_H;
+pub const LOG_PRESET_W: i16 = 56;
+pub const LOG_PRESET_BASE: u16 = 300;
+pub const LOG_PRESET_STRIDE: u16 = 8;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LogPreset {
+    pub label: &'static [u8],
+    pub value: u32,
+}
+
 pub const fn button_width(width: i16) -> i16 {
     (width - GAP) / 2
 }
 
 const _: () = assert!(button_width(page::CONTENT_W) > 0);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum LogField {
+    Flush = 0,
+    Segment,
+    Total,
+    Retention,
+}
+
+impl LogField {
+    pub const ALL: [Self; 4] = [Self::Flush, Self::Segment, Self::Total, Self::Retention];
+
+    pub const fn index(self) -> u8 {
+        self as u8
+    }
+
+    pub const fn from_index(index: u8) -> Option<Self> {
+        match index {
+            0 => Some(Self::Flush),
+            1 => Some(Self::Segment),
+            2 => Some(Self::Total),
+            3 => Some(Self::Retention),
+            _ => None,
+        }
+    }
+
+    pub const fn action(self) -> Action {
+        match self {
+            Self::Flush => Action::LogFieldFlush,
+            Self::Segment => Action::LogFieldSegment,
+            Self::Total => Action::LogFieldTotal,
+            Self::Retention => Action::LogFieldRetention,
+        }
+    }
+
+    pub const fn label(self) -> Msg {
+        match self {
+            Self::Flush => Msg::LogFlush,
+            Self::Segment => Msg::LogSegment,
+            Self::Total => Msg::LogTotal,
+            Self::Retention => Msg::LogRetention,
+        }
+    }
+
+    pub const fn presets(self) -> &'static [LogPreset] {
+        match self {
+            Self::Flush => &LOG_FLUSH_PRESETS,
+            Self::Segment => &LOG_SEGMENT_PRESETS,
+            Self::Total => &LOG_TOTAL_PRESETS,
+            Self::Retention => &LOG_RETENTION_PRESETS,
+        }
+    }
+
+    pub const fn value(self, config: LogConfig) -> u32 {
+        match self {
+            Self::Flush => config.flush_interval_secs as u32,
+            Self::Segment => config.segment_bytes,
+            Self::Total => config.total_bytes,
+            Self::Retention => config.retention_days as u32,
+        }
+    }
+
+    pub fn set(self, config: &mut LogConfig, value: u32) -> bool {
+        match self {
+            Self::Flush => match u16::try_from(value) {
+                Ok(value) => {
+                    config.flush_interval_secs = value;
+                    true
+                }
+                Err(_) => false,
+            },
+            Self::Segment => {
+                config.segment_bytes = value;
+                true
+            }
+            Self::Total => {
+                config.total_bytes = value;
+                true
+            }
+            Self::Retention => match u16::try_from(value) {
+                Ok(value) => {
+                    config.retention_days = value;
+                    true
+                }
+                Err(_) => false,
+            },
+        }
+    }
+
+    /// Custom input is in the same unit the label shows: seconds, KiB, KiB, days.
+    pub fn parse(self, bytes: &[u8]) -> Option<u32> {
+        let value = parse_uint(bytes)?;
+        match self {
+            Self::Flush | Self::Retention => u16::try_from(value).ok().map(u32::from),
+            Self::Segment | Self::Total => value.checked_mul(1024),
+        }
+    }
+}
+
+fn parse_uint(bytes: &[u8]) -> Option<u32> {
+    if bytes.is_empty() {
+        return None;
+    }
+    let mut value = 0u32;
+    for &byte in bytes {
+        if !byte.is_ascii_digit() {
+            return None;
+        }
+        value = value.checked_mul(10)?.checked_add(u32::from(byte - b'0'))?;
+    }
+    Some(value)
+}
+
+pub const fn log_preset_tag(field: LogField, row: u8) -> u16 {
+    LOG_PRESET_BASE + field.index() as u16 * LOG_PRESET_STRIDE + row as u16
+}
+
+pub fn log_preset_at(tag: u16) -> Option<(LogField, u8)> {
+    let offset = tag.checked_sub(LOG_PRESET_BASE)?;
+    if offset >= LOG_PRESET_STRIDE * LogField::ALL.len() as u16 {
+        return None;
+    }
+    let field = LogField::from_index((offset / LOG_PRESET_STRIDE) as u8)?;
+    let row = (offset % LOG_PRESET_STRIDE) as u8;
+    (usize::from(row) < field.presets().len()).then_some((field, row))
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u16)]
@@ -47,6 +301,16 @@ pub enum Action {
     Field,
     SaveNames,
     Regenerate,
+    LogSummary,
+    LogEdit,
+    LogCancel,
+    LogSave,
+    LogToggle,
+    LogFieldFlush,
+    LogFieldSegment,
+    LogFieldTotal,
+    LogFieldRetention,
+    LogInput,
 }
 
 impl Tag for Action {
@@ -56,6 +320,16 @@ impl Tag for Action {
         Self::Field,
         Self::SaveNames,
         Self::Regenerate,
+        Self::LogSummary,
+        Self::LogEdit,
+        Self::LogCancel,
+        Self::LogSave,
+        Self::LogToggle,
+        Self::LogFieldFlush,
+        Self::LogFieldSegment,
+        Self::LogFieldTotal,
+        Self::LogFieldRetention,
+        Self::LogInput,
     ];
 
     fn tag(self) -> u16 {
@@ -70,6 +344,11 @@ pub struct SystemBody {
     pub invalid: bool,
     pub confirm: bool,
     pub regen: bool,
+    pub log_draft: Option<LogConfig>,
+    pub log_field: Option<u8>,
+    pub log_confirm: bool,
+    pub log_invalid: bool,
+    pub log_input: Field<LOG_INPUT_BYTES>,
 }
 
 impl Default for SystemBody {
@@ -80,6 +359,11 @@ impl Default for SystemBody {
             invalid: false,
             confirm: false,
             regen: false,
+            log_draft: None,
+            log_field: None,
+            log_confirm: false,
+            log_invalid: false,
+            log_input: Field::new(Action::LogInput.tag()),
         }
     }
 }
@@ -119,11 +403,119 @@ impl SystemBody {
             names,
         )))
     }
+
+    fn open_log_input(&mut self, field: LogField) {
+        let Some(draft) = self.log_draft else {
+            return;
+        };
+        self.log_field = Some(field.index());
+        self.log_confirm = false;
+        self.log_invalid = false;
+        let value = log_value(field, draft);
+        self.log_input.set(&value);
+        self.log_input
+            .text_mut()
+            .set_layer(crate::shared::intent::Layer::Digits);
+        self.log_input.set_focused(true);
+    }
+
+    fn close_log_input(&mut self) {
+        self.log_input.blur();
+        self.log_input.set(b"");
+        self.log_field = None;
+    }
+
+    fn apply_log_preset(&mut self, field: LogField, row: u8) {
+        let Some(preset) = field.presets().get(usize::from(row)).copied() else {
+            return;
+        };
+        if let Some(draft) = self.log_draft.as_mut() {
+            field.set(draft, preset.value);
+            self.log_invalid = draft.validate().is_err();
+            self.log_confirm = false;
+        }
+    }
+}
+
+struct LogInputController<'a> {
+    input: &'a mut Field<LOG_INPUT_BYTES>,
+    draft: &'a mut Option<LogConfig>,
+    field: &'a mut Option<u8>,
+    invalid: &'a mut bool,
+}
+
+impl LogInputController<'_> {
+    fn commit(&mut self) {
+        let Some(field) = self.field.and_then(LogField::from_index) else {
+            self.close();
+            return;
+        };
+        let parsed = field.parse(self.input.text().as_bytes());
+        let draft = *self.draft;
+        self.close();
+        let (Some(value), Some(mut next)) = (parsed, draft) else {
+            *self.invalid = true;
+            return;
+        };
+        if !field.set(&mut next, value) {
+            *self.invalid = true;
+            return;
+        }
+        *self.draft = Some(next);
+        *self.invalid = next.validate().is_err();
+    }
+
+    fn close(&mut self) {
+        self.input.blur();
+        self.input.set(b"");
+        *self.field = None;
+    }
+}
+
+impl Controller for LogInputController<'_> {
+    fn handle_event(&mut self, intent: &GestureIntent) -> EventResult {
+        if let GestureIntent::Key { tag, key, .. } = *intent
+            && tag == keyboard::TAG
+        {
+            if !self.input.focused() {
+                return EventResult::Ignored;
+            }
+            let text = self.input.text();
+            if matches!(key, Key::Cancel | Key::Connect)
+                && text.selection().is_none()
+                && !text.composing()
+            {
+                self.commit();
+                return EventResult::Handled;
+            }
+            let before = text;
+            let result = self.input.handle_event(intent);
+            if self.input.text().as_bytes() != before.as_bytes() {
+                *self.invalid = false;
+            }
+            return result;
+        }
+        self.input.handle_event(intent)
+    }
+
+    fn reset(&mut self) {
+        self.input.reset();
+        *self.field = None;
+        *self.invalid = false;
+    }
 }
 
 impl LocalPage for SystemBody {
     fn controllers(&mut self) -> impl Controller + '_ {
-        &mut self.field
+        (
+            &mut self.field,
+            LogInputController {
+                input: &mut self.log_input,
+                draft: &mut self.log_draft,
+                field: &mut self.log_field,
+                invalid: &mut self.log_invalid,
+            },
+        )
     }
 
     fn on_action(&mut self, tag: u16, _value: u16, state: &DeviceState) -> Option<BusinessIntent> {
@@ -136,22 +528,42 @@ impl LocalPage for SystemBody {
                 self.confirm = false;
                 return Some(BusinessIntent::System(SystemIntent::Reboot));
             }
+            if self.log_confirm {
+                self.log_confirm = false;
+                if let Some(draft) = self.log_draft {
+                    if let Ok(config) = draft.validate() {
+                        self.log_draft = None;
+                        self.close_log_input();
+                        self.log_invalid = false;
+                        return Some(BusinessIntent::System(SystemIntent::SetLogConfig(config)));
+                    }
+                    self.log_invalid = true;
+                }
+                return None;
+            }
             return None;
         }
         if tag == dialog::CANCEL {
             self.confirm = false;
             self.regen = false;
+            self.log_confirm = false;
+            return None;
+        }
+        if let Some((field, row)) = log_preset_at(tag) {
+            self.apply_log_preset(field, row);
             return None;
         }
         match Action::from_tag(tag)? {
             Action::Reboot => {
                 self.confirm = true;
                 self.regen = false;
+                self.log_confirm = false;
                 None
             }
             Action::Regenerate => {
                 self.regen = true;
                 self.confirm = false;
+                self.log_confirm = false;
                 None
             }
             Action::Field => {
@@ -165,7 +577,59 @@ impl LocalPage for SystemBody {
                 None
             }
             Action::SaveNames => self.save(state),
-            Action::DialogCard => None,
+            Action::DialogCard | Action::LogSummary => None,
+            Action::LogEdit => {
+                self.log_draft = Some(state.log_config);
+                self.log_confirm = false;
+                self.log_invalid = state.log_config.validate().is_err();
+                self.close_log_input();
+                None
+            }
+            Action::LogCancel => {
+                self.close_log_input();
+                self.log_draft = None;
+                self.log_confirm = false;
+                self.log_invalid = false;
+                None
+            }
+            Action::LogSave => {
+                if let Some(draft) = self.log_draft {
+                    if draft.validate().is_err() {
+                        self.log_invalid = true;
+                    } else {
+                        self.log_invalid = false;
+                        self.log_confirm = true;
+                        self.confirm = false;
+                        self.regen = false;
+                    }
+                }
+                None
+            }
+            Action::LogToggle => {
+                if let Some(draft) = self.log_draft.as_mut() {
+                    draft.enabled = !draft.enabled;
+                    self.log_invalid = draft.validate().is_err();
+                    self.log_confirm = false;
+                }
+                None
+            }
+            Action::LogFieldFlush => {
+                self.open_log_input(LogField::Flush);
+                None
+            }
+            Action::LogFieldSegment => {
+                self.open_log_input(LogField::Segment);
+                None
+            }
+            Action::LogFieldTotal => {
+                self.open_log_input(LogField::Total);
+                None
+            }
+            Action::LogFieldRetention => {
+                self.open_log_input(LogField::Retention);
+                None
+            }
+            Action::LogInput => None,
         }
     }
 
@@ -176,6 +640,10 @@ impl LocalPage for SystemBody {
         self.invalid = false;
         self.confirm = false;
         self.regen = false;
+        self.close_log_input();
+        self.log_draft = None;
+        self.log_confirm = false;
+        self.log_invalid = false;
     }
 
     fn publish(&self, pages: &mut PageSnapshot) {
@@ -186,12 +654,21 @@ impl LocalPage for SystemBody {
             invalid: self.invalid,
             confirm: self.confirm,
             regen: self.regen,
+            log_editing: self.log_draft.is_some(),
+            log_draft: self.log_draft,
+            log_field: self.log_field,
+            log_confirm: self.log_confirm,
+            log_invalid: self.log_invalid,
+            log_focused: self.log_input.focused(),
+            log_text: self.log_input.text(),
         };
     }
 
     fn focus(snapshot: &FrameSnapshot) -> u16 {
         if snapshot.pages.system_page.focused {
             Action::Field.tag()
+        } else if snapshot.pages.system_page.log_focused {
+            Action::LogInput.tag()
         } else {
             0
         }
@@ -202,8 +679,14 @@ impl LocalPage for SystemBody {
         let lang = snapshot.lang;
         let t = move |msg: Msg| msg.bytes(lang);
         let w = &snapshot.pages.system_page;
-        let dialog_open = w.confirm || w.regen;
-        let (title, body, ok) = if w.regen {
+        let dialog_open = w.confirm || w.regen || w.log_confirm;
+        let (title, body, ok) = if w.log_confirm {
+            (
+                Msg::LogConfirmTitle.bytes(lang),
+                t(Msg::LogConfirmBody),
+                t(Msg::Save),
+            )
+        } else if w.regen {
             (
                 t(Msg::RegenerateTitle),
                 t(Msg::RegenerateBody),
@@ -212,58 +695,74 @@ impl LocalPage for SystemBody {
         } else {
             (t(Msg::RebootTitle), t(Msg::RebootBody), t(Msg::Reboot))
         };
-        Body(Either::new(
-            !w.focused,
-            (
-                Fit(Row::new(
-                    Style::new().between().middle(),
-                    (
-                        Title(t(Msg::SystemTitle)),
-                        page::sized(
-                            Button::new(t(Msg::Reboot))
-                                .kind(ButtonKind::Outlined)
-                                .tag(Action::Reboot.tag()),
-                            |width| button_width(width) / 2,
-                        ),
-                    ),
-                )),
-                Scroller::new(
-                    snapshot.pages.scroll.first(),
-                    (
-                        Section::new(t(Msg::SectionDevice)),
-                        device_paint(snapshot, lang),
-                        Section::new(t(Msg::SectionCertificate)),
-                        certificate_paint(snapshot, lang),
-                        Caption::new(t(Msg::CertNames)),
-                        Caption::new(t(Msg::CertNamesHint)),
-                        names_field(snapshot, w),
-                        Row::new(
-                            Style::new().width_len(crate::shared::page::FILL).gap(GAP),
-                            (
-                                page::sized(
-                                    Button::new(t(Msg::SaveNames)).tag(Action::SaveNames.tag()),
-                                    button_width,
-                                ),
-                                page::sized(
-                                    Button::new(t(Msg::Regenerate))
-                                        .kind(ButtonKind::Outlined)
-                                        .tag(Action::Regenerate.tag()),
-                                    button_width,
-                                ),
+        Either::new(
+            w.log_focused,
+            log_editor(w, lang),
+            Either::new(
+                !w.focused,
+                Body((
+                    Fit(Row::new(
+                        Style::new().between().middle(),
+                        (
+                            Title(t(Msg::SystemTitle)),
+                            page::sized(
+                                Button::new(t(Msg::Reboot))
+                                    .kind(ButtonKind::Outlined)
+                                    .tag(Action::Reboot.tag()),
+                                |width| button_width(width) / 2,
                             ),
                         ),
-                        w.invalid.then(|| Caption::new(t(Msg::CertNamesInvalid))),
-                        Section::new(t(Msg::SectionApi)),
-                        api_paint(snapshot),
-                        Caption::new(t(Msg::ApiHint)),
+                    )),
+                    Scroller::new(
+                        snapshot.pages.scroll.first(),
+                        (
+                            Section::new(t(Msg::SectionDevice)),
+                            device_paint(snapshot, lang),
+                            snapshot.backed.files.then(|| {
+                                (
+                                    Section::new(t(Msg::SectionStorage)),
+                                    storage_paint(snapshot, lang),
+                                )
+                            }),
+                            Section::new(t(Msg::SectionLogs)),
+                            Either::new(
+                                w.log_editing,
+                                log_edit_section(snapshot, lang),
+                                log_summary(snapshot, lang),
+                            ),
+                            Section::new(t(Msg::SectionCertificate)),
+                            certificate_paint(snapshot, lang),
+                            Caption::new(t(Msg::CertNames)),
+                            Caption::new(t(Msg::CertNamesHint)),
+                            names_field(snapshot, w),
+                            Row::new(
+                                Style::new().width_len(crate::shared::page::FILL).gap(GAP),
+                                (
+                                    page::sized(
+                                        Button::new(t(Msg::SaveNames)).tag(Action::SaveNames.tag()),
+                                        button_width,
+                                    ),
+                                    page::sized(
+                                        Button::new(t(Msg::Regenerate))
+                                            .kind(ButtonKind::Outlined)
+                                            .tag(Action::Regenerate.tag()),
+                                        button_width,
+                                    ),
+                                ),
+                            ),
+                            w.invalid.then(|| Caption::new(t(Msg::CertNamesInvalid))),
+                            Section::new(t(Msg::SectionApi)),
+                            api_paint(snapshot),
+                            Caption::new(t(Msg::ApiHint)),
+                        ),
                     ),
-                ),
-                Dialog::new(title, body, ok, t(Msg::Cancel))
-                    .open(dialog_open)
-                    .tag(Action::DialogCard.tag()),
+                    Dialog::new(title, body, ok, t(Msg::Cancel))
+                        .open(dialog_open)
+                        .tag(Action::DialogCard.tag()),
+                )),
+                editor(w, lang),
             ),
-            editor(w),
-        ))
+        )
     }
 
     fn scroll_descriptor() -> PageDescriptor {
@@ -271,12 +770,20 @@ impl LocalPage for SystemBody {
     }
 }
 
-pub fn editor(w: &SystemSnapshot) -> impl Children {
-    (
+pub fn editor(w: &SystemSnapshot, lang: Lang) -> impl Children {
+    let t = move |msg: Msg| msg.bytes(lang);
+    let hint = if w.invalid {
+        t(Msg::CertNamesInvalid)
+    } else {
+        t(Msg::CertNames)
+    };
+    keyboard::Editor::new(
         Fit(TextField::new(w.text.as_bytes())
             .tag(Action::Field.tag())
-            .caret(w.text.cursor())),
-        Fit(keyboard::Keyboard::new(w.text).z(10).docked()),
+            .caret(w.text.cursor())
+            .hint(hint)
+            .invalid(w.invalid)),
+        w.text,
     )
 }
 
@@ -789,6 +1296,209 @@ pub fn format_intents(actions: u32, dropped: u32, lang: Lang) -> Fmt<48> {
     Fmt::from_run(&buf[..n])
 }
 
+fn storage_paint(snapshot: &FrameSnapshot, lang: Lang) -> impl Children {
+    let files = snapshot.pages.files;
+    let theme = theme(snapshot);
+    let t = move |msg: Msg| msg.bytes(lang);
+    let show_space = files.has_space && files.error.is_none();
+    let rows = if show_space { 3 } else { 2 };
+    Paint::new(
+        Style::new()
+            .width_len(crate::shared::page::FILL)
+            .height(ROW_H * rows),
+        move |canvas, rect, _screen| {
+            draw_row(canvas, rect, theme, 0, t(Msg::StorageRoot), b"/");
+            if show_space {
+                let total = crate::shared::pages::files::format_size(files.space_total);
+                let free = crate::shared::pages::files::format_size(files.space_free);
+                draw_row(canvas, rect, theme, 1, t(Msg::StorageTotal), &total);
+                draw_row(canvas, rect, theme, 2, t(Msg::StorageFree), &free);
+            } else {
+                let value: &[u8] = if files.error.is_some() {
+                    t(Msg::StorageUnavailable)
+                } else {
+                    b"-"
+                };
+                draw_row(canvas, rect, theme, 1, t(Msg::StorageCapacity), value);
+            }
+        },
+    )
+}
+
+pub fn log_editor(w: &SystemSnapshot, lang: Lang) -> impl Children {
+    let hint = if w.log_invalid {
+        Msg::LogInvalid.bytes(lang)
+    } else if let Some(field) = w.log_field.and_then(LogField::from_index) {
+        field.label().bytes(lang)
+    } else {
+        Msg::EnvPresetCustom.bytes(lang)
+    };
+    keyboard::Editor::new(
+        Fit(TextField::new(w.log_text.as_bytes())
+            .tag(Action::LogInput.tag())
+            .caret(w.log_text.cursor())
+            .hint(hint)
+            .invalid(w.log_invalid)),
+        w.log_text,
+    )
+}
+
+pub fn log_value(field: LogField, config: LogConfig) -> Fmt<16> {
+    match field {
+        LogField::Flush => format_u16(config.flush_interval_secs).widened(),
+        LogField::Segment => format_u32(config.segment_bytes / 1024).widened(),
+        LogField::Total => format_u32(config.total_bytes / 1024).widened(),
+        LogField::Retention => format_u16(config.retention_days).widened(),
+    }
+}
+
+fn log_summary(snapshot: &FrameSnapshot, lang: Lang) -> impl Children {
+    let config = snapshot.log_config;
+    let theme = theme(snapshot);
+    let t = move |msg: Msg| msg.bytes(lang);
+    let enabled = Fmt::<8>::from_run(t(if config.enabled { Msg::On } else { Msg::Off }));
+    let flush = log_value(LogField::Flush, config);
+    let segment = log_value(LogField::Segment, config);
+    let total = log_value(LogField::Total, config);
+    let retention = log_value(LogField::Retention, config);
+    let (enabled_label, flush_label, segment_label, total_label, retention_label) = (
+        t(Msg::LogEnabled),
+        t(Msg::LogFlush),
+        t(Msg::LogSegment),
+        t(Msg::LogTotal),
+        t(Msg::LogRetention),
+    );
+    let edit = t(Msg::LogEdit);
+    (
+        Paint::new(
+            Style::new()
+                .width_len(crate::shared::page::FILL)
+                .height(LOG_SUMMARY_H)
+                .tag(Action::LogSummary.tag()),
+            move |canvas, rect, _screen| {
+                draw_row(canvas, rect, theme, 0, enabled_label, &enabled);
+                draw_row(canvas, rect, theme, 1, flush_label, &flush);
+                draw_row(canvas, rect, theme, 2, segment_label, &segment);
+                draw_row(canvas, rect, theme, 3, total_label, &total);
+                draw_row(canvas, rect, theme, 4, retention_label, &retention);
+            },
+        ),
+        page::sized(
+            Button::new(edit)
+                .kind(ButtonKind::Outlined)
+                .visual_height(32)
+                .tag(Action::LogEdit.tag()),
+            |width| width,
+        ),
+    )
+}
+
+fn log_edit_section(snapshot: &FrameSnapshot, lang: Lang) -> impl Children {
+    let w = &snapshot.pages.system_page;
+    let draft = w.log_draft.unwrap_or(snapshot.log_config);
+    let theme = theme(snapshot);
+    let t = move |msg: Msg| msg.bytes(lang);
+    let enabled = t(Msg::LogEnabled);
+    let save = t(Msg::Save);
+    let cancel = t(Msg::Cancel);
+    let invalid = t(Msg::LogInvalid);
+    (
+        Row::new(
+            Style::new()
+                .width_len(crate::shared::page::FILL)
+                .height(TOUCH_MIN as i16)
+                .between()
+                .middle(),
+            (
+                Text::new(enabled, page::RUN),
+                Switch::new(draft.enabled).tag(Action::LogToggle.tag()),
+            ),
+        ),
+        log_field_editor(LogField::Flush, draft, theme, lang),
+        log_field_editor(LogField::Segment, draft, theme, lang),
+        log_field_editor(LogField::Total, draft, theme, lang),
+        log_field_editor(LogField::Retention, draft, theme, lang),
+        w.log_invalid.then(|| Caption::new(invalid)),
+        Row::new(
+            Style::new().width_len(crate::shared::page::FILL).gap(GAP),
+            (
+                page::sized(Button::new(save).tag(Action::LogSave.tag()), button_width),
+                page::sized(
+                    Button::new(cancel)
+                        .kind(ButtonKind::Outlined)
+                        .tag(Action::LogCancel.tag()),
+                    button_width,
+                ),
+            ),
+        ),
+    )
+}
+
+fn log_field_editor(field: LogField, draft: LogConfig, theme: Theme, lang: Lang) -> impl Children {
+    let label = field.label().bytes(lang);
+    let value = log_value(field, draft);
+    let line = Paint::new(
+        Style::new()
+            .width_len(crate::shared::page::FILL)
+            .height(ROW_H),
+        move |canvas, rect, _screen| {
+            draw_row(canvas, rect, theme, 0, label, &value);
+        },
+    );
+    let custom = Button::new(Msg::EnvPresetCustom.bytes(lang))
+        .kind(ButtonKind::Outlined)
+        .width(LOG_PRESET_W)
+        .tag(field.action().tag());
+    (
+        line,
+        Row::new(
+            Style::new()
+                .width_len(crate::shared::page::FILL)
+                .height(TOUCH_MIN as i16)
+                .gap(4),
+            (preset_group(field, draft), custom),
+        ),
+    )
+}
+
+fn preset_parts<const N: usize>(
+    field: LogField,
+    presets: &'static [LogPreset; N],
+    current: u32,
+) -> ([&'static [u8]; N], [u16; N], u16) {
+    let labels = core::array::from_fn(|index| presets[index].label);
+    let tags = core::array::from_fn(|index| log_preset_tag(field, index as u8));
+    let mut selected = 0u16;
+    for (index, preset) in presets.iter().enumerate() {
+        if preset.value == current && index < 16 {
+            selected |= 1 << index;
+        }
+    }
+    (labels, tags, selected)
+}
+
+fn preset_group(field: LogField, draft: LogConfig) -> ToggleGroup<'static> {
+    let current = field.value(draft);
+    match field {
+        LogField::Flush => {
+            let (labels, tags, selected) = preset_parts(field, &LOG_FLUSH_PRESETS, current);
+            ToggleGroup::new(labels, tags, selected).grow()
+        }
+        LogField::Segment => {
+            let (labels, tags, selected) = preset_parts(field, &LOG_SEGMENT_PRESETS, current);
+            ToggleGroup::new(labels, tags, selected).grow()
+        }
+        LogField::Total => {
+            let (labels, tags, selected) = preset_parts(field, &LOG_TOTAL_PRESETS, current);
+            ToggleGroup::new(labels, tags, selected).grow()
+        }
+        LogField::Retention => {
+            let (labels, tags, selected) = preset_parts(field, &LOG_RETENTION_PRESETS, current);
+            ToggleGroup::new(labels, tags, selected).grow()
+        }
+    }
+}
+
 /// The page draws live device, server and certificate values, none of which live in `pages`.
 pub fn system_moved(prev: &FrameSnapshot, next: &FrameSnapshot) -> bool {
     prev.page != next.page
@@ -797,6 +1507,11 @@ pub fn system_moved(prev: &FrameSnapshot, next: &FrameSnapshot) -> bool {
         || prev.device != next.device
         || prev.diagnostics != next.diagnostics
         || prev.server != next.server
+        || prev.log_config != next.log_config
+        || prev.pages.files.has_space != next.pages.files.has_space
+        || prev.pages.files.space_total != next.pages.files.space_total
+        || prev.pages.files.space_free != next.pages.files.space_free
+        || prev.pages.files.error != next.pages.files.error
         || prev.link != next.link
         || prev.certificate != next.certificate
         || prev.uptime_secs != next.uptime_secs

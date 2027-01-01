@@ -53,7 +53,9 @@ function vlrFile() {
   return vlr;
 }
 
-function setupDownload(complete: boolean, names = ['recording-0.vlr']) {
+type SetupEntry = string | { name: string; dir?: boolean };
+
+function setupDownload(complete: boolean, entries: SetupEntry[] = ['recording-0.vlr']) {
   const session = new FakeSession();
   let nextTransfer = 3;
   session.handler = async (body) => {
@@ -61,13 +63,17 @@ function setupDownload(complete: boolean, names = ['recording-0.vlr']) {
       return {
         action: 'list',
         path: '',
-        entries: names.map((name) => ({
-          name,
-          path: name,
-          dir: false,
-          size: vlrFile().length,
-        })),
-        total: names.length,
+        entries: entries.map((entry) => {
+          const name = typeof entry === 'string' ? entry : entry.name;
+          const dir = typeof entry === 'string' ? false : entry.dir === true;
+          return {
+            name,
+            path: name,
+            dir,
+            size: dir ? 0 : vlrFile().length,
+          };
+        }),
+        total: entries.length,
       };
     }
     if (body.action === 'download') {
@@ -84,6 +90,9 @@ function setupDownload(complete: boolean, names = ['recording-0.vlr']) {
     }
     if (body.action === 'cancel') {
       return { action: 'cancel', transfer: body.transfer };
+    }
+    if (body.action === 'delete') {
+      return { action: 'delete', path: body.path };
     }
     return { action: 'ack', transfer: body.transfer, offset: body.offset };
   };
@@ -260,5 +269,61 @@ describe('FilesPanel downloads', () => {
     completeTransfer(session, 5, 'recording-1.vlr', vlr);
     await waitFor(() => expect(click).toHaveBeenCalled());
     expect(click.mock.instances[0]).toMatchObject({ download: 'files.zip' });
+  });
+
+  it('keeps selection actions in the top group and disables them without a selection', async () => {
+    const { session, view } = setupDownload(true, [
+      { name: 'recordings', dir: true },
+      'recording-0.vlr',
+    ]);
+    await waitFor(() =>
+      expect(session.requests.some((body) => body.action === 'list')).toBe(true),
+    );
+    const actions = view.container.querySelector('.files-actions');
+    expect(actions).not.toBeNull();
+    const selectionGroup = actions?.querySelector('.files-selection-actions');
+    expect(selectionGroup).not.toBeNull();
+    expect(document.querySelector('.files-batch-bar')).toBeNull();
+    const clear = screen.getByRole('button', { name: 'Clear selection' }) as HTMLButtonElement;
+    const download = screen.getByRole('button', { name: 'Download selected' }) as HTMLButtonElement;
+    const remove = screen.getByRole('button', { name: 'Delete selected' }) as HTMLButtonElement;
+    for (const button of [clear, download, remove]) {
+      expect(selectionGroup?.contains(button)).toBe(true);
+      expect(button.disabled).toBe(true);
+    }
+    expect(screen.getByText('2 / 2 items')).toBeTruthy();
+
+    fireEvent.click(await screen.findByLabelText('Select recordings'));
+    expect(screen.getByText('1 selected')).toBeTruthy();
+    expect((screen.getByLabelText('Select recordings') as HTMLInputElement).checked).toBe(true);
+    for (const button of [clear, download, remove]) {
+      expect(button.disabled).toBe(false);
+    }
+    fireEvent.click(clear);
+    expect(screen.getByText('2 / 2 items')).toBeTruthy();
+    expect((screen.getByLabelText('Select recordings') as HTMLInputElement).checked).toBe(false);
+    for (const button of [clear, download, remove]) {
+      expect(button.disabled).toBe(true);
+    }
+  });
+
+  it('confirms and deletes the selected entries from the top group', async () => {
+    const { session } = setupDownload(true, ['a.txt', 'b.txt']);
+    await waitFor(() =>
+      expect(session.requests.some((body) => body.action === 'list')).toBe(true),
+    );
+    fireEvent.click(await screen.findByLabelText('Select a.txt'));
+    fireEvent.click(screen.getByLabelText('Select b.txt'));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete selected' }));
+    expect(await screen.findByText('Delete 2 items?')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    await waitFor(() =>
+      expect(
+        session.requests
+          .filter((body) => body.action === 'delete')
+          .map((body) => body.path),
+      ).toEqual(['a.txt', 'b.txt']),
+    );
+    await waitFor(() => expect(screen.queryByText('Delete 2 items?')).toBeNull());
   });
 });

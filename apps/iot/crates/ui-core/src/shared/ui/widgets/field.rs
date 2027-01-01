@@ -14,6 +14,8 @@ use crate::shared::ui::foundation::theme::Theme;
 #[derive(Clone, Copy, Debug)]
 pub struct TextField<'a> {
     value: &'a [u8],
+    hint: &'a [u8],
+    invalid: bool,
     selection: Option<Selection>,
     caret: Option<usize>,
     width: i16,
@@ -25,6 +27,8 @@ impl<'a> TextField<'a> {
     pub const fn new(value: &'a [u8]) -> Self {
         Self {
             value,
+            hint: b"",
+            invalid: false,
             selection: None,
             caret: None,
             width: 0,
@@ -40,6 +44,18 @@ impl<'a> TextField<'a> {
 
     pub const fn tag(mut self, tag: u16) -> Self {
         self.tag = tag;
+        self
+    }
+
+    /// A line inside the field box: its label, or the validation status while invalid.
+    pub const fn hint(mut self, hint: &'a [u8]) -> Self {
+        self.hint = hint;
+        self
+    }
+
+    /// Paints the border and hint in the danger role without changing the field's size.
+    pub const fn invalid(mut self, invalid: bool) -> Self {
+        self.invalid = invalid;
         self
     }
 
@@ -64,8 +80,13 @@ impl Widget for TextField<'_> {
     fn build(self, ui: &mut Ui<'_, '_>) -> NodeId {
         let theme = self.theme.unwrap_or_else(|| Theme::of(ui.screen().theme));
         let focused = ui.is_focused(self.tag);
-        let state = State::NONE.then(State::FOCUSED, focused);
+        let state = State::NONE
+            .then(State::FOCUSED, focused)
+            .then(State::ERROR, self.invalid);
         let mut box_style = theme.field(ui, state).tag(self.tag);
+        if !self.hint.is_empty() {
+            box_style = box_style.gap(2);
+        }
         if self.tag != 0 {
             box_style = box_style.focusable();
         }
@@ -92,6 +113,14 @@ impl Widget for TextField<'_> {
                     caret_of(ui, self.value, at, fg);
                 }
             });
+            if !self.hint.is_empty() {
+                let hint = if self.invalid {
+                    ui.color(theme.danger)
+                } else {
+                    ui.color(theme.muted)
+                };
+                ui.text(self.hint, Style::new().nowrap().color(hint));
+            }
             let Some((start, end)) = handles else {
                 return;
             };

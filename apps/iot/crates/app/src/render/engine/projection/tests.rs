@@ -147,6 +147,7 @@ fn press_and_frame_snapshots_carry_coordinates() {
     ));
     let state = manager.state();
     let mut expected = frame_for(state.lights[0]);
+    expected.server.tls = cfg!(feature = "tls");
     expected.touch.presses = 1;
     expected.touch.points = [Some((42, 97)), None];
     assert_eq!(collect(&mut ctl, &state), vec![Seen::Frame(expected)]);

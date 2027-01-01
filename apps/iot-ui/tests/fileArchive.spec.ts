@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   archiveNameFor,
   buildArchive,
+  planArchive,
   type ArchiveProgress,
 } from '../src/fileArchive';
 import type { FileEntry, FileListing } from '../src/fileProtocol';
@@ -92,6 +93,59 @@ describe('browser archive planning', () => {
     expect(
       archiveNameFor([entry('logs', true, 0)]),
     ).toBe('logs.zip');
+  });
+
+  it('counts only convertible recordings while planning', async () => {
+    const folder = entry('logs', true, 0);
+    const { client, downloaded } = fakeClient(
+      {
+        logs: [
+          {
+            action: 'list',
+            path: 'logs',
+            entries: [
+              entry('note.txt', false, 4, 'logs/note.txt'),
+              entry('one.VLR', false, vlrBytes.length, 'logs/one.VLR'),
+              entry('nested', true, 0, 'logs/nested'),
+            ],
+            total: 3,
+          },
+        ],
+        'logs/nested': [
+          {
+            action: 'list',
+            path: 'logs/nested',
+            entries: [entry('two.vlr', false, vlrBytes.length, 'logs/nested/two.vlr')],
+            total: 1,
+          },
+        ],
+      },
+      {},
+    );
+    const plan = await planArchive(client, [folder], new AbortController().signal);
+    expect(plan.convertibleCount).toBe(2);
+    expect(plan.files).toHaveLength(3);
+    expect(downloaded).toEqual([]);
+  });
+
+  it('plans a plain-text folder without convertible recordings', async () => {
+    const folder = entry('notes', true, 0);
+    const { client } = fakeClient(
+      {
+        notes: [
+          {
+            action: 'list',
+            path: 'notes',
+            entries: [entry('readme.txt', false, 4, 'notes/readme.txt')],
+            total: 1,
+          },
+        ],
+      },
+      {},
+    );
+    const plan = await planArchive(client, [folder], new AbortController().signal);
+    expect(plan.convertibleCount).toBe(0);
+    expect(plan.files).toHaveLength(1);
   });
 
   it('walks paginated folders, keeps empty directories and preserves originals', async () => {

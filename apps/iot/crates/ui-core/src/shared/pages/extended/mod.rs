@@ -200,14 +200,14 @@ impl LocalPage for ExtendedBody {
         let copy = w.text.selected().is_some();
         let paste =
             !snapshot.clipboard.is_empty() && w.text.room_for(snapshot.clipboard.as_bytes());
-        Body(Either::new(
+        Either::new(
             !w.focus,
-            (
+            Body((
                 Title(t(Msg::ExtendedTitle)),
                 Scroller::new(snapshot.pages.scroll.first(), fields(w, lang, key)),
-            ),
+            )),
             editor(w, lang, mode, copy, paste),
-        ))
+        )
     }
 
     fn focus(snapshot: &FrameSnapshot) -> u16 {
@@ -319,7 +319,7 @@ pub fn editor(
 ) -> impl Children {
     Either::new(
         mode == Mode::Selecting,
-        selection_editor(w, lang, copy, paste),
+        Body(selection_editor(w, lang, copy, paste)),
         Either::new(
             mode == Mode::Composing,
             composing_editor(w),
@@ -357,26 +357,26 @@ pub fn selection_editor(
 }
 
 pub fn composing_editor(w: &ExtendedSnapshot) -> impl Children {
-    (
+    keyboard::Editor::new(
         CandidateStrip::new(
             w.text.compose(),
             w.text.candidates(),
             w.text.strip_shift(),
             0,
         ),
-        page::Fit(keyboard::Keyboard::new(w.text).z(10).docked()),
+        w.text,
     )
 }
 
 pub fn typing_editor(w: &ExtendedSnapshot, lang: Lang) -> impl Children {
     let t = move |msg: Msg| msg.bytes(lang);
-    (
+    keyboard::Editor::new(
         page::Fit(
             SearchField::new(w.text.as_bytes(), t(Msg::Search))
                 .tag(Action::Search.tag())
                 .caret(w.text.cursor()),
         ),
-        page::Fit(keyboard::Keyboard::new(w.text).z(10).docked()),
+        w.text,
     )
 }
 

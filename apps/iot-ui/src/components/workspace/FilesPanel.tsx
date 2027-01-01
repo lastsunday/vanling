@@ -49,7 +49,12 @@ import {
   prepareOriginalDownload,
   previewText,
 } from '../../files';
-import { buildArchive, type ArchiveProgress } from '../../fileArchive';
+import {
+  buildArchive,
+  planArchive,
+  type ArchivePlan,
+  type ArchiveProgress,
+} from '../../fileArchive';
 import { ZipLimitError } from '../../zipArchive';
 import { recordingOgg, recordingWav } from '../../media';
 import {
@@ -115,6 +120,7 @@ type DownloadFormat = 'original' | 'converted';
 
 interface ArchivePromptState {
   targets: FileEntry[];
+  plan: ArchivePlan;
 }
 
 interface PreviewState {
@@ -816,7 +822,8 @@ export function FilesPanel({
   const startArchive = useCallback(
     async (
       targets: FileEntry[],
-      convertRecordings: boolean,
+      convertRecordings: boolean | null,
+      planned?: ArchivePlan,
     ): Promise<boolean> => {
       if (targets.length === 0) {
         return false;
@@ -840,9 +847,19 @@ export function FilesPanel({
         controller,
       });
       try {
+        const plan =
+          planned ?? (await planArchive(client, targets, controller.signal));
+        if (controller.signal.aborted) {
+          return false;
+        }
+        if (convertRecordings === null && plan.convertibleCount > 0) {
+          setArchivePrompt({ targets, plan });
+          return true;
+        }
         const result = await buildArchive(client, targets, {
-          convertRecordings,
+          convertRecordings: convertRecordings ?? false,
           signal: controller.signal,
+          plan,
           onProgress: (progress) => {
             if (
               downloadRef.current !== controller ||
@@ -888,9 +905,9 @@ export function FilesPanel({
       selectionRef.current.has(entry.path),
     );
     if (selected.length > 0) {
-      setArchivePrompt({ targets: selected });
+      void startArchive(selected, null);
     }
-  }, []);
+  }, [startArchive]);
 
   const cancelDownload = useCallback(() => {
     const controller = downloadRef.current;
@@ -2025,6 +2042,37 @@ export function FilesPanel({
             className="files-file-input"
             onChange={onPickFiles}
           />
+          <Group gap={4} className="files-selection-actions" role="group">
+            <Button
+              size="compact-xs"
+              variant="subtle"
+              disabled={selection.size === 0}
+              onClick={() => commitSelection(new Set())}
+            >
+              {t('files.clearSelection')}
+            </Button>
+            <Button
+              size="compact-xs"
+              variant="light"
+              leftSection={<DownloadIcon size={14} />}
+              disabled={
+                selectedEntries.length === 0 || Boolean(download) || !online
+              }
+              onClick={() => downloadSelected()}
+            >
+              {t('files.batchDownload')}
+            </Button>
+            <Button
+              size="compact-xs"
+              color="red"
+              variant="light"
+              leftSection={<TrashIcon size={14} />}
+              disabled={selection.size === 0 || !online}
+              onClick={() => askDelete(selectedEntries)}
+            >
+              {t('files.batchDelete')}
+            </Button>
+          </Group>
           <Group gap={2} className="files-view-toggle" role="group">
             <ActionIcon
               variant={view === 'list' ? 'filled' : 'subtle'}
@@ -2194,93 +2242,55 @@ export function FilesPanel({
             </div>
           ) : null}
 
-          {(loading || (!client && online)) && entries.length === 0 ? (
-            <div className="files-skeleton" aria-hidden>
-              <Text size="xs" c="dimmed">
-                {t('files.loading')}
-              </Text>
-              {Array.from({ length: 5 }, (_, index) => (
-                <div className="files-skeleton-row" key={index} />
-              ))}
-            </div>
-          ) : entries.length === 0 ? (
-            <Center className="files-empty" mih="18vh">
-              <Stack align="center" gap={4}>
-                <FolderIcon size={26} />
-                <Text size="sm" fw={500}>
-                  {t('files.empty')}
+          <div className="files-browser" key={path}>
+            {(loading || (!client && online)) && entries.length === 0 ? (
+              <div className="files-skeleton" aria-hidden>
+                <Text size="xs" c="dimmed">
+                  {t('files.loading')}
                 </Text>
-                <Text size="xs" c="dimmed" ta="center">
-                  {t('files.emptyHint')}
-                </Text>
-              </Stack>
-            </Center>
-          ) : view === 'list' ? (
-            renderList()
-          ) : (
-            renderGrid()
-          )}
+                {Array.from({ length: 5 }, (_, index) => (
+                  <div className="files-skeleton-row" key={index} />
+                ))}
+              </div>
+            ) : entries.length === 0 ? (
+              <Center className="files-empty">
+                <Stack align="center" gap={4}>
+                  <FolderIcon size={26} />
+                  <Text size="sm" fw={500}>
+                    {t('files.empty')}
+                  </Text>
+                  <Text size="xs" c="dimmed" ta="center">
+                    {t('files.emptyHint')}
+                  </Text>
+                </Stack>
+              </Center>
+            ) : view === 'list' ? (
+              renderList()
+            ) : (
+              renderGrid()
+            )}
 
-          {nextCursor !== null ? (
-            <Group justify="center">
-              <Button
-                size="xs"
-                variant="light"
-                loading={loadingMore}
-                onClick={loadMore}
-              >
-                {t('files.loadMore')}
-              </Button>
-            </Group>
-          ) : null}
+            {nextCursor !== null ? (
+              <Group justify="center" className="files-load-more">
+                <Button
+                  size="xs"
+                  variant="light"
+                  loading={loadingMore}
+                  onClick={loadMore}
+                >
+                  {t('files.loadMore')}
+                </Button>
+              </Group>
+            ) : null}
+          </div>
 
           <div className="files-status">
             <Text size="xs" c="dimmed">
-              {t('files.count', { shown: entries.length, total })}
+              {selection.size > 0
+                ? t('files.selected', { count: selection.size })
+                : t('files.count', { shown: entries.length, total })}
             </Text>
           </div>
-
-          {selection.size > 0 ? (
-            <div
-              className="files-batch-bar"
-              role="toolbar"
-              aria-label={t('files.selected', { count: selection.size })}
-            >
-              <Text size="xs" fw={600}>
-                {t('files.selected', { count: selection.size })}
-              </Text>
-              <Group gap={4} wrap="wrap">
-                <Button
-                  size="compact-xs"
-                  variant="subtle"
-                  onClick={() => commitSelection(new Set())}
-                >
-                  {t('files.clearSelection')}
-                </Button>
-                <Button
-                  size="compact-xs"
-                  variant="light"
-                  leftSection={<DownloadIcon size={14} />}
-                  disabled={
-                    selectedEntries.length === 0 || Boolean(download) || !online
-                  }
-                  onClick={() => downloadSelected()}
-                >
-                  {t('files.batchDownload')}
-                </Button>
-                <Button
-                  size="compact-xs"
-                  color="red"
-                  variant="light"
-                  leftSection={<TrashIcon size={14} />}
-                  disabled={!online}
-                  onClick={() => askDelete(selectedEntries)}
-                >
-                  {t('files.batchDelete')}
-                </Button>
-              </Group>
-            </div>
-          ) : null}
 
           {download ? (
             <div className="files-transfer-bar" role="status">
@@ -2496,7 +2506,7 @@ export function FilesPanel({
               onClick={() => {
                 const entry = menu.entry;
                 setMenu(null);
-                setArchivePrompt({ targets: [entry] });
+                void startArchive([entry], null);
               }}
             >
               <DownloadIcon size={15} />
@@ -2620,6 +2630,11 @@ export function FilesPanel({
       >
         <Stack gap="sm">
           <Text size="sm">{t('files.archiveHint')}</Text>
+          <Text size="xs" c="dimmed">
+            {t('files.archiveConvertCount', {
+              count: archivePrompt?.plan.convertibleCount ?? 0,
+            })}
+          </Text>
           <Group justify="flex-end" gap="xs" wrap="wrap">
             <Button
               size="xs"
@@ -2634,10 +2649,10 @@ export function FilesPanel({
               variant="light"
               leftSection={<DownloadIcon size={14} />}
               onClick={() => {
-                const targets = archivePrompt?.targets;
+                const prompt = archivePrompt;
                 setArchivePrompt(null);
-                if (targets) {
-                  void startArchive(targets, false);
+                if (prompt) {
+                  void startArchive(prompt.targets, false, prompt.plan);
                 }
               }}
             >
@@ -2647,10 +2662,10 @@ export function FilesPanel({
               size="xs"
               leftSection={<DownloadIcon size={14} />}
               onClick={() => {
-                const targets = archivePrompt?.targets;
+                const prompt = archivePrompt;
                 setArchivePrompt(null);
-                if (targets) {
-                  void startArchive(targets, true);
+                if (prompt) {
+                  void startArchive(prompt.targets, true, prompt.plan);
                 }
               }}
             >

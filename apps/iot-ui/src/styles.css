@@ -5449,6 +5449,31 @@ button.overview-card:focus-visible {
   gap: 8px;
 }
 
+.files-browser {
+  height: clamp(240px, 42dvh, 460px);
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.files-panel.is-compact .files-browser {
+  height: clamp(200px, 36dvh, 340px);
+}
+
+.files-browser .files-skeleton {
+  height: 100%;
+  padding: 2px;
+}
+
+.files-browser .files-empty {
+  height: 100%;
+  min-height: 0;
+}
+
+.files-load-more {
+  padding: 10px 0;
+}
+
 .files-log-settings {
   flex: none;
 }
@@ -5473,6 +5498,11 @@ button.overview-card:focus-visible {
 
 .files-actions {
   min-width: 0;
+}
+
+.files-selection-actions {
+  padding-left: 6px;
+  border-left: 1px solid var(--deck-line);
 }
 
 .files-file-input {
@@ -5592,8 +5622,12 @@ button.overview-card:focus-visible {
 }
 
 .files-table th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
   padding: 6px 8px;
   border-bottom: 1px solid var(--deck-line);
+  background: var(--deck-bg);
   color: var(--deck-dim);
   font-size: 11px;
   font-weight: 600;
@@ -5820,7 +5854,6 @@ button.overview-card:focus-visible {
   min-width: 0;
 }
 
-.files-batch-bar,
 .files-transfer-bar {
   position: sticky;
   bottom: 8px;
@@ -6075,14 +6108,6 @@ button.overview-card:focus-visible {
 
   .files-col-size {
     width: 84px;
-  }
-
-  .files-batch-bar {
-    position: fixed;
-    right: 8px;
-    bottom: 8px;
-    left: 8px;
-    z-index: 70;
   }
 
   .files-transfer-bar {

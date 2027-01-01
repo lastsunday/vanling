@@ -19,6 +19,7 @@ fn state(serving: bool) -> DeviceState {
         serving,
         resume_secs: 0,
         web: WebConfig::HTTP_ONLY,
+        tls: cfg!(feature = "tls"),
         served: 7,
         rx_bytes: 0,
         tx_bytes: 0,

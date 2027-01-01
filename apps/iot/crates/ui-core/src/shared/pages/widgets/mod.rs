@@ -291,11 +291,11 @@ impl LocalPage for WidgetsBody {
         let copy = w.text.selected().is_some();
         let paste =
             !snapshot.clipboard.is_empty() && w.text.room_for(snapshot.clipboard.as_bytes());
-        Body(Either::new(
+        Either::new(
             !w.focus,
-            gallery(w, lang, snapshot.pages.scroll.first()),
+            Body(gallery(w, lang, snapshot.pages.scroll.first())),
             editor(w, lang, mode, copy, paste),
-        ))
+        )
     }
 
     fn focus(snapshot: &FrameSnapshot) -> u16 {
@@ -568,7 +568,7 @@ pub fn editor(
     let t = move |msg: Msg| msg.bytes(lang);
     Either::new(
         mode == Mode::Selecting,
-        (
+        Body((
             TextField::new(w.text.as_bytes())
                 .tag(WidgetsAction::Field.tag())
                 .selection(w.text.selection())
@@ -585,24 +585,25 @@ pub fn editor(
                 paste,
                 0,
             ),
-        ),
+        )),
         Either::new(
             mode == Mode::Composing,
-            (
+            keyboard::Editor::new(
                 CandidateStrip::new(
                     w.text.compose(),
                     w.text.candidates(),
                     w.text.strip_shift(),
                     0,
                 ),
-                keyboard::Keyboard::new(w.text).z(10).docked().fill(),
+                w.text,
             ),
-            (
-                TextField::new(field_text(&w.text, lang))
-                    .tag(WidgetsAction::Field.tag())
-                    .caret(w.text.cursor())
-                    .fill(),
-                keyboard::Keyboard::new(w.text).z(10).docked().fill(),
+            keyboard::Editor::new(
+                page::Fit(
+                    TextField::new(field_text(&w.text, lang))
+                        .tag(WidgetsAction::Field.tag())
+                        .caret(w.text.cursor()),
+                ),
+                w.text,
             ),
         ),
     )

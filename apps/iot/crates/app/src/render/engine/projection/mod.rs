@@ -155,6 +155,7 @@ pub(super) unsafe fn frame_snapshot_into(
         addr_of_mut!((*p).aps).write(state.network.aps);
         addr_of_mut!((*p).http).write(state.http);
         addr_of_mut!((*p).server).write(state.server);
+        addr_of_mut!((*p).log_config).write(state.log_config);
         addr_of_mut!((*p).certificate).write(state.certificate);
         addr_of_mut!((*p).diagnostics).write(state.diagnostics);
         addr_of_mut!((*p).sensors).write(state.sensors);

@@ -14,6 +14,31 @@ fn board(backed: Backed) -> DeviceManager {
 }
 
 #[test]
+fn entering_system_requests_fresh_storage_capacity() {
+    let mut manager = landed(DeviceManager::boot(Boot {
+        backed: Backed {
+            files: true,
+            ..Backed::NONE
+        },
+        boot_page: PageId::System,
+        ..Default::default()
+    }));
+    assert_eq!(manager.state().page(), PageId::System);
+    assert!(
+        manager.take_files_reload().is_some(),
+        "landing on System asks the file service for fresh capacity"
+    );
+    manager.apply_business(BusinessIntent::Navigation(NavigationIntent::Go(
+        PageId::Text.code(),
+    )));
+    assert!(!manager.state().backed.files || manager.take_files_reload().is_none());
+    manager.apply_business(BusinessIntent::Navigation(NavigationIntent::Go(
+        PageId::System.code(),
+    )));
+    assert!(manager.take_files_reload().is_some());
+}
+
+#[test]
 fn the_page_switch_reaches_the_audio_page_and_back() {
     let mut manager = board(Backed {
         files: false,

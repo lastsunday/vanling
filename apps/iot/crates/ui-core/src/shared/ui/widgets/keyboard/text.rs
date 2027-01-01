@@ -176,6 +176,13 @@ impl<const N: usize> Text<N> {
         self.layer
     }
 
+    /// Opens the keyboard on `layer`, for a field whose keys are all digits.
+    pub fn set_layer(&mut self, layer: Layer) {
+        self.layer = layer;
+        self.pending = None;
+        self.reset_strip();
+    }
+
     pub fn ime(&self) -> bool {
         self.ime
     }

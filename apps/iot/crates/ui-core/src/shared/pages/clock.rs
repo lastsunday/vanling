@@ -439,9 +439,9 @@ impl LocalPage for ClockBody {
             Button::new(label).kind(kind).tag(action.tag())
         };
         (
-            Body(Either::new(
+            Either::new(
                 !focused,
-                (
+                Body((
                     Title(t(Msg::ClockTitle)),
                     Scroller::new(
                         snapshot.pages.scroll.first(),
@@ -494,9 +494,9 @@ impl LocalPage for ClockBody {
                             line(t(Msg::ClockSyncLabel), sync),
                         ),
                     ),
-                ),
-                editor(&snapshot.pages.clock),
-            )),
+                )),
+                editor(&snapshot.pages.clock, lang),
+            ),
             DialogView {
                 dialog: snapshot.pages.clock.dialog,
                 lang,
@@ -511,12 +511,19 @@ impl LocalPage for ClockBody {
     }
 }
 
-fn editor(w: &ClockSnapshot) -> impl Children {
-    (
+fn editor(w: &ClockSnapshot, lang: Lang) -> impl Children {
+    let hint = if w.invalid {
+        Msg::ClockServerInvalid.bytes(lang)
+    } else {
+        Msg::ClockCustomServer.bytes(lang)
+    };
+    keyboard::Editor::new(
         Fit(TextField::new(w.text.as_bytes())
             .tag(Action::SntpCustom.tag())
-            .caret(w.text.cursor())),
-        Fit(keyboard::Keyboard::new(w.text).z(10).docked()),
+            .caret(w.text.cursor())
+            .hint(hint)
+            .invalid(w.invalid)),
+        w.text,
     )
 }
 
@@ -570,6 +577,41 @@ mod tests {
             .sensors
             .set(&[SensorEntry::ds3231(0x68, SENSOR_READY, utc)]);
         state
+    }
+
+    #[test]
+    fn the_custom_server_editor_docks_the_field_above_the_keyboard() {
+        use crate::shared::route::PageId;
+        use crate::shared::surface::{finish, headless};
+        use crate::ui::panel::CONTENT_BOTTOM;
+
+        for invalid in [false, true] {
+            let snapshot = FrameSnapshot {
+                page: PageId::Clock,
+                pages: PageSnapshot {
+                    clock: ClockSnapshot {
+                        focused: true,
+                        invalid,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let mut ui = headless();
+            ClockPage::view(&snapshot, &mut ui);
+            finish(&mut ui);
+            let layout = ui.geometry();
+            let field = layout
+                .rect(Action::SntpCustom.tag())
+                .expect("the server field");
+            let keys = layout.rect(keyboard::TAG).expect("the keyboard");
+            assert_eq!(field.y, 8);
+            assert_eq!(field.h, 44);
+            assert_eq!(field.bottom(), keys.y);
+            assert_eq!(keys.h, i32::from(keyboard::H));
+            assert_eq!(keys.bottom(), CONTENT_BOTTOM as i32);
+        }
     }
 
     #[test]

@@ -24,6 +24,8 @@ export interface ArchiveOptions {
   convertRecordings: boolean;
   signal: AbortSignal;
   onProgress: (progress: ArchiveProgress) => void;
+  /** Reuses a plan already shown to the user instead of listing the device again. */
+  plan?: ArchivePlan;
 }
 
 export interface ArchiveResult {
@@ -41,10 +43,11 @@ interface PlannedFile {
   path: string;
 }
 
-interface ArchivePlan {
+export interface ArchivePlan {
   directories: PlannedDirectory[];
   files: PlannedFile[];
   totalBytes: number;
+  convertibleCount: number;
 }
 
 function validEntryName(name: string): boolean {
@@ -80,12 +83,17 @@ async function listAll(
   }
 }
 
-async function planArchive(
+export async function planArchive(
   client: FileClient,
   targets: FileEntry[],
   signal: AbortSignal,
 ): Promise<ArchivePlan> {
-  const plan: ArchivePlan = { directories: [], files: [], totalBytes: 0 };
+  const plan: ArchivePlan = {
+    directories: [],
+    files: [],
+    totalBytes: 0,
+    convertibleCount: 0,
+  };
   const seenFiles = new Set<string>();
   const seenDirs = new Set<string>();
 
@@ -103,6 +111,9 @@ async function planArchive(
     }
     seenFiles.add(entry.path);
     plan.files.push({ entry, path: entry.path });
+    if (isVlrFile(entry.name)) {
+      plan.convertibleCount += 1;
+    }
     plan.totalBytes += entry.size;
     if (plan.totalBytes > ZIP_MAX_BYTES) {
       throw new ZipLimitError('too_large');
@@ -174,16 +185,19 @@ export async function buildArchive(
     : targets.length > 1
       ? commonParent(targets)
       : '';
-  options.onProgress({
-    phase: 'listing',
-    name: archiveName,
-    item: '',
-    index: 0,
-    count: targets.length,
-    loaded: 0,
-    total: 0,
-  });
-  const plan = await planArchive(client, targets, options.signal);
+  let plan = options.plan;
+  if (!plan) {
+    options.onProgress({
+      phase: 'listing',
+      name: archiveName,
+      item: '',
+      index: 0,
+      count: targets.length,
+      loaded: 0,
+      total: 0,
+    });
+    plan = await planArchive(client, targets, options.signal);
+  }
   const count = plan.files.length;
   const zip = new ZipWriter();
   const relativeTo = (sourcePath: string): string => {

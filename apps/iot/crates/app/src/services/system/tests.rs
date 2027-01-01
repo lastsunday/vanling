@@ -305,14 +305,18 @@ fn manual_sntp_sync_without_a_rtc_sets_wall_time_and_failure_keeps_existing_time
 
 #[cfg(feature = "localpage")]
 mod page {
-    use super::super::localpage::{Action, SystemPage};
+    use super::super::localpage::{
+        Action, LOG_PRESET_W, LOG_ROWS, LOG_SUMMARY_H, LogField, ROW_H, SystemPage, log_preset_tag,
+    };
     use crate::services::tests::render_snapshot;
     use crate::services::{LocalPage, Services, descriptor, testkit};
     use crate::shared::i18n::Lang;
     use crate::shared::intent::{
-        BusinessIntent, CertificateIntent, GestureIntent, InputIntent, Key, SystemIntent,
+        BusinessIntent, CertificateIntent, GestureIntent, InputIntent, Key, Layer, SystemIntent,
     };
-    use crate::shared::model::{DeviceFacts, DeviceState};
+    use crate::shared::model::{
+        DeviceFacts, DeviceState, FileError, LOG_SEGMENT_BYTES_MAX, LogConfig,
+    };
     use crate::shared::route::PageId;
     use crate::shared::snapshot::{FrameSnapshot, PageSnapshot};
     use crate::shared::surface::{finish, headless};
@@ -324,6 +328,7 @@ mod page {
     use iot_core::drivers::input::{GestureEvent, InputEvent};
     use iot_core::drivers::network::Ipv4;
     use iot_core::ui::MAX_NODES;
+    use iot_core::ui::panel::{CONTENT_BOTTOM, MARGIN, TOUCH_MIN};
 
     fn names(text: &str) -> CertNames {
         let mut names = CertNames::EMPTY;
@@ -439,6 +444,26 @@ mod page {
         assert!(w.seeded);
         assert!(!w.invalid);
         assert_eq!(w.text.as_bytes(), b"console.test");
+    }
+
+    #[test]
+    fn the_names_editor_docks_the_field_above_the_keyboard() {
+        let state = state_with_names("panel.test");
+        let mut page = SystemPage::default();
+        assert_eq!(tap_state(&mut page, Action::Field.tag(), &state), None);
+        let layout = testkit::layout(&page, PageId::System);
+        let field = layout.rect(Action::Field.tag()).expect("the names field");
+        let keys = layout.rect(keyboard::TAG).expect("the keyboard");
+        assert_eq!(field.y, 8);
+        assert_eq!(field.h, 44);
+        assert_eq!(field.bottom(), keys.y);
+        assert_eq!(keys.h, i32::from(keyboard::H));
+        assert_eq!(keys.bottom(), iot_core::ui::panel::CONTENT_BOTTOM as i32);
+
+        page.invalid = true;
+        let invalid = testkit::layout(&page, PageId::System);
+        assert_eq!(invalid.rect(Action::Field.tag()), Some(field));
+        assert_eq!(invalid.rect(keyboard::TAG), Some(keys));
     }
 
     #[test]
@@ -698,6 +723,7 @@ mod page {
             device: state.device,
             diagnostics: state.diagnostics,
             server: state.server,
+            log_config: state.log_config,
             link: state.network.link,
             certificate: state.certificate,
             uptime_secs: state.uptime_secs,
@@ -710,8 +736,7 @@ mod page {
         }
     }
 
-    fn scrolled_picture(state: &DeviceState, part: i16) -> alloc::vec::Vec<u8> {
-        let mut snapshot = frame(state);
+    fn snapshot_picture(mut snapshot: FrameSnapshot, part: i16) -> alloc::vec::Vec<u8> {
         let mut page = SystemPage::default();
         page.publish(&mut snapshot.pages);
         let mut ui = headless();
@@ -725,9 +750,502 @@ mod page {
         render_snapshot(&snapshot, false)
     }
 
+    fn scrolled_picture(state: &DeviceState, part: i16) -> alloc::vec::Vec<u8> {
+        snapshot_picture(frame(state), part)
+    }
+
     /// Five windows across the scroll, since the whole page is taller than one viewport.
     fn picture(state: &DeviceState) -> alloc::vec::Vec<alloc::vec::Vec<u8>> {
         (0..=4).map(|part| scrolled_picture(state, part)).collect()
+    }
+
+    fn snapshot_windows(snapshot: FrameSnapshot) -> alloc::vec::Vec<alloc::vec::Vec<u8>> {
+        (0..=4)
+            .map(|part| snapshot_picture(snapshot, part))
+            .collect()
+    }
+
+    fn capacity_frame(
+        state: &DeviceState,
+        backed_files: bool,
+        total: u64,
+        free: u64,
+        error: Option<crate::shared::model::FileError>,
+    ) -> FrameSnapshot {
+        let mut snapshot = frame(state);
+        snapshot.backed.files = backed_files;
+        snapshot.pages.files.has_space = true;
+        snapshot.pages.files.space_total = total;
+        snapshot.pages.files.space_free = free;
+        snapshot.pages.files.error = error;
+        snapshot
+    }
+
+    #[test]
+    fn storage_reads_the_file_service_snapshot_and_hides_without_a_store() {
+        let state = rich_state();
+        let ready = capacity_frame(&state, true, 4 * 1024 * 1024, 1024 * 1024, None);
+        let refreshed = capacity_frame(&state, true, 8 * 1024 * 1024, 2 * 1024 * 1024, None);
+        assert_ne!(
+            snapshot_windows(ready),
+            snapshot_windows(refreshed),
+            "capacity and free space repaint"
+        );
+
+        let hidden = capacity_frame(&state, false, 4 * 1024 * 1024, 1024 * 1024, None);
+        let hidden_changed = capacity_frame(&state, false, 8 * 1024 * 1024, 2 * 1024 * 1024, None);
+        assert_eq!(
+            snapshot_windows(hidden),
+            snapshot_windows(hidden_changed),
+            "a board without files shows no storage section"
+        );
+
+        let failed = capacity_frame(
+            &state,
+            true,
+            4 * 1024 * 1024,
+            1024 * 1024,
+            Some(FileError::Unavailable),
+        );
+        let failed_changed = capacity_frame(
+            &state,
+            true,
+            8 * 1024 * 1024,
+            2 * 1024 * 1024,
+            Some(FileError::Unavailable),
+        );
+        assert_eq!(
+            snapshot_windows(failed),
+            snapshot_windows(failed_changed),
+            "a listing failure hides stale capacity values"
+        );
+        assert_ne!(snapshot_windows(failed), snapshot_windows(ready));
+    }
+
+    fn open_log_edit(page: &mut SystemPage, state: &DeviceState) {
+        assert_eq!(tap_state(page, Action::LogEdit.tag(), state), None);
+        assert!(published(page).system_page.log_editing);
+    }
+
+    fn tap_preset(
+        page: &mut SystemPage,
+        state: &DeviceState,
+        field: LogField,
+        row: u8,
+    ) -> Option<BusinessIntent> {
+        tap_state(page, log_preset_tag(field, row), state)
+    }
+
+    fn key(page: &mut SystemPage, state: &DeviceState, key: Key) -> Option<BusinessIntent> {
+        page.handle_event(
+            GestureIntent::Key {
+                tag: keyboard::TAG,
+                key,
+                at_ms: 0,
+            },
+            state,
+        )
+    }
+
+    #[test]
+    fn log_summary_is_compact_and_opens_one_edit_section() {
+        let state = DeviceState::default();
+        let mut page = SystemPage::default();
+        let layout = testkit::layout(&page, PageId::System);
+        let summary = layout.rect(Action::LogSummary.tag()).expect("summary rows");
+        let edit = layout.rect(Action::LogEdit.tag()).expect("edit entry");
+        assert_eq!(LOG_SUMMARY_H, LOG_ROWS * ROW_H);
+        assert_eq!(summary.h, i32::from(LOG_SUMMARY_H));
+        assert!(edit.y >= summary.y + summary.h);
+        assert!(edit.y <= summary.y + summary.h + 4);
+        assert_eq!(edit.w, summary.w);
+        assert_eq!(edit.h, TOUCH_MIN as i32);
+        assert!(layout.rect(Action::LogToggle.tag()).is_none());
+        assert!(layout.rect(Action::LogSave.tag()).is_none());
+        let right = summary.right();
+
+        open_log_edit(&mut page, &state);
+        let w = published(&page).system_page;
+        assert_eq!(w.log_draft, Some(state.log_config));
+        assert!(!w.log_confirm);
+        assert!(!w.log_invalid);
+
+        let layout = testkit::layout(&page, PageId::System);
+        assert!(layout.rect(Action::LogSummary.tag()).is_none());
+        assert!(layout.rect(Action::LogEdit.tag()).is_none());
+        assert_eq!(
+            layout
+                .rect(Action::LogToggle.tag())
+                .map(|rect| (rect.w, rect.h)),
+            Some((TOUCH_MIN as i32, TOUCH_MIN as i32))
+        );
+        for field in LogField::ALL {
+            let presets: std::vec::Vec<_> = (0..field.presets().len())
+                .map(|i| layout.rect(log_preset_tag(field, i as u8)).unwrap())
+                .collect();
+            std::eprintln!(
+                "field {} presets={:?} custom={:?}",
+                field.index(),
+                presets,
+                layout.rect(field.action().tag())
+            );
+        }
+        for field in LogField::ALL {
+            let custom = layout
+                .rect(field.action().tag())
+                .expect("custom field control");
+            assert_eq!(custom.w, i32::from(LOG_PRESET_W));
+            assert_eq!(custom.h, TOUCH_MIN as i32);
+            assert!(custom.x >= MARGIN as i32);
+            assert!(custom.right() <= right);
+            let mut previous_right = MARGIN as i32;
+            for index in 0..field.presets().len() {
+                let preset = layout
+                    .rect(log_preset_tag(field, index as u8))
+                    .expect("preset control");
+                assert!(
+                    preset.x >= previous_right,
+                    "{} preset {index} overlaps",
+                    field.index()
+                );
+                assert!(
+                    preset.right() <= custom.x,
+                    "{} preset {index} hits Custom",
+                    field.index()
+                );
+                previous_right = preset.right();
+            }
+        }
+        assert_eq!(
+            layout.rect(Action::LogSave.tag()).map(|rect| rect.h),
+            Some(TOUCH_MIN as i32)
+        );
+        assert_eq!(
+            layout.rect(Action::LogCancel.tag()).map(|rect| rect.h),
+            Some(TOUCH_MIN as i32)
+        );
+    }
+
+    #[test]
+    fn log_edit_holds_changes_until_save_confirms_and_emits_once() {
+        let state = DeviceState::default();
+        let mut page = SystemPage::default();
+        open_log_edit(&mut page, &state);
+        assert_eq!(tap_state(&mut page, Action::LogToggle.tag(), &state), None);
+        let w = published(&page).system_page;
+        assert_eq!(w.log_draft.map(|draft| draft.enabled), Some(false));
+        assert!(!w.log_confirm);
+        assert!(w.log_editing);
+
+        assert_eq!(tap_state(&mut page, Action::LogSave.tag(), &state), None);
+        let w = published(&page).system_page;
+        assert!(w.log_confirm);
+        assert!(w.log_editing);
+        assert!(
+            testkit::layout(&page, PageId::System)
+                .rect(Action::DialogCard.tag())
+                .is_some()
+        );
+
+        let expected = LogConfig {
+            enabled: false,
+            ..LogConfig::DEFAULT
+        };
+        assert_eq!(
+            tap_state(&mut page, dialog::OK, &state),
+            Some(BusinessIntent::System(SystemIntent::SetLogConfig(expected)))
+        );
+        let w = published(&page).system_page;
+        assert!(!w.log_editing);
+        assert_eq!(w.log_draft, None);
+        assert!(!w.log_confirm);
+        assert!(!w.log_invalid);
+        assert!(w.log_text.as_bytes().is_empty());
+        assert!(
+            testkit::layout(&page, PageId::System)
+                .rect(Action::DialogCard.tag())
+                .is_none()
+        );
+        assert_eq!(tap_state(&mut page, dialog::OK, &state), None);
+        assert_eq!(tap_state(&mut page, Action::LogSave.tag(), &state), None);
+    }
+
+    #[test]
+    fn log_dialog_cancel_returns_to_editing_and_log_cancel_discards() {
+        let state = DeviceState::default();
+        let mut page = SystemPage::default();
+        open_log_edit(&mut page, &state);
+        tap_state(&mut page, Action::LogToggle.tag(), &state);
+        tap_state(&mut page, Action::LogSave.tag(), &state);
+        assert!(published(&page).system_page.log_confirm);
+
+        assert_eq!(tap_state(&mut page, dialog::CANCEL, &state), None);
+        let w = published(&page).system_page;
+        assert!(!w.log_confirm);
+        assert!(w.log_editing);
+        assert_eq!(w.log_draft.map(|draft| draft.enabled), Some(false));
+
+        assert_eq!(tap_state(&mut page, Action::LogCancel.tag(), &state), None);
+        let w = published(&page).system_page;
+        assert!(!w.log_editing);
+        assert_eq!(w.log_draft, None);
+        assert!(!w.log_confirm);
+        assert!(!w.log_invalid);
+    }
+
+    #[test]
+    fn log_presets_change_only_the_draft_and_save_confirms_the_whole_config() {
+        let state = DeviceState::default();
+        let mut page = SystemPage::default();
+        open_log_edit(&mut page, &state);
+        assert_eq!(tap_preset(&mut page, &state, LogField::Flush, 3), None);
+        assert_eq!(tap_preset(&mut page, &state, LogField::Segment, 4), None);
+        assert_eq!(tap_preset(&mut page, &state, LogField::Total, 4), None);
+        assert_eq!(tap_preset(&mut page, &state, LogField::Retention, 3), None);
+        let expected = LogConfig {
+            enabled: true,
+            flush_interval_secs: 60,
+            segment_bytes: 1024 * 1024,
+            total_bytes: 4096 * 1024,
+            retention_days: 90,
+        };
+        let w = published(&page).system_page;
+        assert_eq!(w.log_draft, Some(expected));
+        assert!(!w.log_invalid);
+        assert!(!w.log_confirm);
+
+        assert_eq!(tap_state(&mut page, Action::LogSave.tag(), &state), None);
+        assert!(published(&page).system_page.log_confirm);
+        assert_eq!(
+            tap_state(&mut page, dialog::OK, &state),
+            Some(BusinessIntent::System(SystemIntent::SetLogConfig(expected)))
+        );
+    }
+
+    #[test]
+    fn invalid_log_configs_are_marked_and_never_sent() {
+        let state = DeviceState::default();
+        let mut page = SystemPage::default();
+        open_log_edit(&mut page, &state);
+        tap_preset(&mut page, &state, LogField::Segment, 6);
+        let w = published(&page).system_page;
+        assert_eq!(
+            w.log_draft.map(|draft| draft.segment_bytes),
+            Some(LOG_SEGMENT_BYTES_MAX)
+        );
+        assert!(w.log_invalid);
+        assert_eq!(tap_state(&mut page, Action::LogSave.tag(), &state), None);
+        assert!(!published(&page).system_page.log_confirm);
+
+        tap_preset(&mut page, &state, LogField::Total, 4);
+        assert!(!published(&page).system_page.log_invalid);
+        tap_state(&mut page, Action::LogSave.tag(), &state);
+        assert_eq!(
+            tap_state(&mut page, dialog::OK, &state),
+            Some(BusinessIntent::System(SystemIntent::SetLogConfig(
+                LogConfig {
+                    segment_bytes: LOG_SEGMENT_BYTES_MAX,
+                    total_bytes: LOG_SEGMENT_BYTES_MAX,
+                    ..LogConfig::DEFAULT
+                }
+            )))
+        );
+
+        let mut state = DeviceState::default();
+        state.log_config.flush_interval_secs = 0;
+        let mut page = SystemPage::default();
+        open_log_edit(&mut page, &state);
+        let w = published(&page).system_page;
+        assert!(w.log_invalid);
+        assert_eq!(tap_state(&mut page, Action::LogSave.tag(), &state), None);
+        assert!(!published(&page).system_page.log_confirm);
+        tap_preset(&mut page, &state, LogField::Flush, 2);
+        assert!(!published(&page).system_page.log_invalid);
+        tap_state(&mut page, Action::LogSave.tag(), &state);
+        assert_eq!(
+            tap_state(&mut page, dialog::OK, &state),
+            Some(BusinessIntent::System(SystemIntent::SetLogConfig(
+                LogConfig {
+                    flush_interval_secs: 30,
+                    ..LogConfig::DEFAULT
+                }
+            )))
+        );
+    }
+
+    #[test]
+    fn custom_log_values_open_on_digits_and_commit_to_the_draft() {
+        let state = state_with_names("old.test");
+        let mut page = SystemPage::default();
+        tap_state(&mut page, Action::Field.tag(), &state);
+        assert_eq!(key(&mut page, &state, Key::Cancel), None);
+        assert!(!published(&page).system_page.focused);
+        assert_eq!(published(&page).system_page.text.as_bytes(), b"old.test");
+
+        open_log_edit(&mut page, &state);
+        assert_eq!(
+            tap_state(&mut page, Action::LogFieldFlush.tag(), &state),
+            None
+        );
+        let w = published(&page).system_page;
+        assert!(w.log_focused);
+        assert_eq!(w.log_field, Some(LogField::Flush.index()));
+        assert_eq!(w.log_text.as_bytes(), b"30");
+        assert_eq!(w.log_text.layer(), Layer::Digits);
+        let layout = testkit::layout(&page, PageId::System);
+        let field = layout.rect(Action::LogInput.tag()).expect("the log field");
+        let keys = layout.rect(keyboard::TAG).expect("the keyboard");
+        assert_eq!(field.y, 8);
+        assert_eq!(field.h, 44);
+        assert_eq!(field.bottom(), keys.y);
+        assert_eq!(keys.h, i32::from(keyboard::H));
+        assert_eq!(keys.bottom(), CONTENT_BOTTOM as i32);
+        assert!(layout.rect(Action::LogSave.tag()).is_none());
+
+        assert_eq!(key(&mut page, &state, Key::Backspace), None);
+        assert_eq!(key(&mut page, &state, Key::Backspace), None);
+        assert_eq!(key(&mut page, &state, Key::Char(b'4')), None);
+        assert_eq!(key(&mut page, &state, Key::Char(b'5')), None);
+        assert_eq!(published(&page).system_page.log_text.as_bytes(), b"45");
+        assert_eq!(key(&mut page, &state, Key::Cancel), None);
+        let w = published(&page).system_page;
+        assert!(!w.log_focused);
+        assert_eq!(w.log_field, None);
+        assert!(w.log_text.as_bytes().is_empty());
+        assert_eq!(w.log_draft.map(|draft| draft.flush_interval_secs), Some(45));
+        assert!(!w.log_invalid);
+        assert_eq!(w.text.as_bytes(), b"old.test");
+
+        assert_eq!(
+            tap_state(&mut page, Action::LogFieldTotal.tag(), &state),
+            None
+        );
+        assert_eq!(published(&page).system_page.log_text.as_bytes(), b"2048");
+        page.log_input.set(b"4096");
+        assert_eq!(key(&mut page, &state, Key::Cancel), None);
+        let w = published(&page).system_page;
+        assert_eq!(
+            w.log_draft.map(|draft| draft.total_bytes),
+            Some(4096 * 1024)
+        );
+        assert!(!w.log_invalid);
+        assert_eq!(tap_state(&mut page, Action::LogSave.tag(), &state), None);
+        assert!(published(&page).system_page.log_confirm);
+        assert_eq!(
+            tap_state(&mut page, dialog::OK, &state),
+            Some(BusinessIntent::System(SystemIntent::SetLogConfig(
+                LogConfig {
+                    flush_interval_secs: 45,
+                    total_bytes: 4096 * 1024,
+                    ..LogConfig::DEFAULT
+                }
+            )))
+        );
+    }
+
+    #[test]
+    fn custom_log_values_mark_bad_input_and_presets_repair_ranges() {
+        let state = DeviceState::default();
+        let mut page = SystemPage::default();
+        open_log_edit(&mut page, &state);
+
+        assert_eq!(
+            tap_state(&mut page, Action::LogFieldRetention.tag(), &state),
+            None
+        );
+        page.log_input.set(b"0");
+        assert_eq!(key(&mut page, &state, Key::Cancel), None);
+        let w = published(&page).system_page;
+        assert!(!w.log_focused);
+        assert_eq!(w.log_draft.map(|draft| draft.retention_days), Some(0));
+        assert!(w.log_invalid);
+        assert_eq!(tap_state(&mut page, Action::LogSave.tag(), &state), None);
+        assert!(!published(&page).system_page.log_confirm);
+
+        assert_eq!(
+            tap_state(&mut page, Action::LogFieldFlush.tag(), &state),
+            None
+        );
+        page.log_input.set(b"abc");
+        assert_eq!(key(&mut page, &state, Key::Cancel), None);
+        let w = published(&page).system_page;
+        assert_eq!(w.log_draft.map(|draft| draft.flush_interval_secs), Some(30));
+        assert!(w.log_invalid);
+
+        tap_preset(&mut page, &state, LogField::Retention, 0);
+        assert!(!published(&page).system_page.log_invalid);
+        assert_eq!(tap_state(&mut page, Action::LogSave.tag(), &state), None);
+        assert!(published(&page).system_page.log_confirm);
+        assert_eq!(
+            tap_state(&mut page, dialog::OK, &state),
+            Some(BusinessIntent::System(SystemIntent::SetLogConfig(
+                LogConfig {
+                    retention_days: 1,
+                    ..LogConfig::DEFAULT
+                }
+            )))
+        );
+        assert!(!published(&page).system_page.log_editing);
+    }
+
+    #[test]
+    fn leaving_the_page_clears_the_log_editor_and_pending_confirmation() {
+        let state = DeviceState::default();
+        let mut page = SystemPage::default();
+        open_log_edit(&mut page, &state);
+        tap_state(&mut page, Action::LogFieldRetention.tag(), &state);
+        page.log_input.set(b"0");
+        assert_eq!(key(&mut page, &state, Key::Cancel), None);
+        assert_eq!(tap_state(&mut page, Action::LogSave.tag(), &state), None);
+        page.log_confirm = true;
+        let w = published(&page).system_page;
+        assert!(w.log_editing);
+        assert!(w.log_invalid);
+        assert!(w.log_confirm);
+
+        page.on_leave();
+        let w = published(&page).system_page;
+        assert!(!w.log_editing);
+        assert_eq!(w.log_draft, None);
+        assert_eq!(w.log_field, None);
+        assert!(!w.log_confirm);
+        assert!(!w.log_invalid);
+        assert!(!w.log_focused);
+        assert!(w.log_text.as_bytes().is_empty());
+        assert!(page.log_input.text().as_bytes().is_empty());
+    }
+
+    #[test]
+    fn log_edit_save_and_confirm_scroll_into_reach_and_tap() {
+        let state = DeviceState::default();
+        let mut page = SystemPage::default();
+        scroll_to(&mut page, Action::LogEdit.tag());
+        assert_eq!(tap_at(&mut page, Action::LogEdit.tag(), &state), None);
+        assert!(published(&page).system_page.log_editing);
+        scroll_to(&mut page, log_preset_tag(LogField::Flush, 3));
+        assert_eq!(
+            tap_at(&mut page, log_preset_tag(LogField::Flush, 3), &state),
+            None
+        );
+        assert_eq!(
+            published(&page)
+                .system_page
+                .log_draft
+                .map(|draft| draft.flush_interval_secs),
+            Some(60)
+        );
+        scroll_to(&mut page, Action::LogSave.tag());
+        assert_eq!(tap_at(&mut page, Action::LogSave.tag(), &state), None);
+        assert!(published(&page).system_page.log_confirm);
+        assert_eq!(
+            tap_state(&mut page, dialog::OK, &state),
+            Some(BusinessIntent::System(SystemIntent::SetLogConfig(
+                LogConfig {
+                    flush_interval_secs: 60,
+                    ..LogConfig::DEFAULT
+                }
+            )))
+        );
     }
 
     #[test]

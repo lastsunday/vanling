@@ -1,11 +1,15 @@
 use super::*;
+use crate::light::rgb565;
 use crate::shared::intent::ime::Script;
 use crate::shared::intent::{GestureIntent, Key, Layer, MULTITAP_WINDOW_MS};
 use crate::shared::ui::foundation::selection::{Selection, Side};
-use crate::shared::ui::interaction::controller::Controller;
+use crate::shared::ui::foundation::theme::Theme;
+use crate::shared::ui::interaction::controller::{Controller, EventResult};
+use crate::shared::ui::widgets::TextField;
 use crate::shared::ui::widgets::candidates::CELL as STRIP_CELL;
-use crate::ui::Rect;
 use crate::ui::panel::TOUCH_MIN;
+use crate::ui::{BoxConstraints, Canvas, PX, PaintScreen, Rect, Ui};
+use alloc::vec;
 use alloc::vec::Vec;
 
 #[test]
@@ -69,6 +73,41 @@ fn a_hold_on_a_grabbed_field_end_only_lets_it_go() {
         Some((0, 7)),
         "and kept the whole run instead of re-selecting one word"
     );
+}
+
+#[test]
+fn an_unfocused_field_ignores_keys_and_the_strip() {
+    let mut field = Field::<FIELD_BYTES>::new(7);
+    field.text_mut().set(b"kept");
+    assert_eq!(
+        field.handle_event(&GestureIntent::Key {
+            tag: TAG,
+            key: Key::Backspace,
+            at_ms: 0,
+        }),
+        EventResult::Ignored
+    );
+    assert_eq!(field.text().as_bytes(), b"kept");
+    assert_eq!(
+        field.handle_event(&GestureIntent::Slide {
+            id: 0,
+            tag: STRIP_CELL as u16,
+            dx: 10,
+            x: 0,
+            rect: Rect::new(0, 0, 100, 20),
+        }),
+        EventResult::Ignored
+    );
+    field.set_focused(true);
+    assert_eq!(
+        field.handle_event(&GestureIntent::Key {
+            tag: TAG,
+            key: Key::Backspace,
+            at_ms: 0,
+        }),
+        EventResult::Handled
+    );
+    assert_eq!(field.text().as_bytes(), b"kep");
 }
 
 #[test]
@@ -389,4 +428,60 @@ fn a_field_press_places_the_caret_and_a_drag_selects_from_it() {
     });
     assert_eq!(field.selected(), Some(&b"bc"[..]));
     assert_eq!(field.mode(), Mode::Selecting);
+}
+
+#[test]
+fn the_keyboard_paints_an_opaque_panel_with_a_top_divider() {
+    const W: usize = 320;
+    const HGT: usize = 228;
+    let mut frame = vec![0u8; W * HGT * 2];
+    let mut canvas = Canvas::new(&mut frame, W, HGT, None);
+    let theme = Theme::PANEL;
+    let sentinel = theme.accent;
+    canvas.set_color(Some(sentinel));
+    canvas.fill_rect(Rect::new(0, 0, W as i32, HGT as i32));
+    let rect = Rect::new(0, 52, W as i32, i32::from(H));
+    draw(&mut canvas, rect, Text::<FIELD_BYTES>::default(), &theme);
+    let pig = |x: i32, y: i32| {
+        let at = (y as usize * W + x as usize) * 2;
+        u16::from_be_bytes([frame[at], frame[at + 1]])
+    };
+    let surface = rgb565(theme.surface.rgb888());
+    let outline = rgb565(theme.outline.rgb888());
+    let sentinel = rgb565(sentinel.rgb888());
+    assert_eq!(pig(rect.x + 2, rect.y + 2), surface, "the panel is paper");
+    assert_eq!(pig(rect.x, rect.y), outline, "a divider separates the keys");
+    for y in rect.y..rect.bottom() {
+        for x in rect.x..rect.right() {
+            assert_ne!(
+                pig(x, y),
+                sentinel,
+                "({x}, {y}) let the layer below through"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_docked_editor_puts_the_field_on_top_of_the_keys() {
+    let mut frame = vec![0u8; 320 * 228 * 2];
+    let mut canvas = Canvas::new(&mut frame, 320, 228, None);
+    let mut ui = Ui::new(&mut canvas, PaintScreen::default());
+    ui.add(Editor::new(
+        TextField::new(b"name")
+            .tag(7)
+            .width(306)
+            .hint(b"New folder")
+            .invalid(true),
+        Text::<FIELD_BYTES>::default(),
+    ));
+    ui.paint(BoxConstraints::tight(320 * PX, 228 * PX));
+    let layout = ui.geometry();
+    let field = layout.rect(7).expect("the input field");
+    let keys = layout.rect(TAG).expect("the keyboard");
+    assert_eq!(field.bottom(), keys.y, "the field sits above the keyboard");
+    assert_eq!(keys.h, i32::from(H));
+    assert_eq!(keys.bottom(), 228);
+    assert_eq!(field.y, 8, "the input band keeps its top margin");
+    assert!(field.h >= TOUCH_MIN as i32);
 }

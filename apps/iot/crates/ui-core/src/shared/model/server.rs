@@ -15,6 +15,8 @@ pub struct ServerState {
     pub resume_secs: u16,
     /// Station listeners in force, before a no-TLS build turns them plain.
     pub web: WebConfig,
+    /// Whether the device carries TLS; views must not infer this from their own build.
+    pub tls: bool,
     /// Requests answered since boot.
     pub served: u32,
     /// IP-layer bytes received since boot.
@@ -44,6 +46,7 @@ impl Default for ServerState {
             serving: true,
             resume_secs: 0,
             web: WebConfig::HTTP_ONLY,
+            tls: false,
             served: 0,
             rx_bytes: 0,
             tx_bytes: 0,
