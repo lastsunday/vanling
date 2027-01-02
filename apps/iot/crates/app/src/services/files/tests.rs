@@ -342,8 +342,193 @@ fn play_and_stop_toggle_from_a_playable_row_and_sync_the_highlight() {
     assert_eq!(apply(&mut files, &mut state, FileIntent::Enter(0)), None);
     state.backed.recording = false;
     assert_eq!(apply(&mut files, &mut state, FileIntent::Enter(0)), None);
-    files.apply_listing(listing("", &[row("plain.txt", false, 1, false)], 0, 1));
+    files.apply_listing(listing("", &[row("plain.bin", false, 1, false)], 0, 1));
     assert_eq!(apply(&mut files, &mut state, FileIntent::Enter(0)), None);
+}
+
+#[test]
+fn taps_dispatch_known_media_extensions_to_the_media_intents() {
+    let mut state = state(true);
+    let mut files = FilesService::default();
+    files.apply_listing(listing(
+        "mix",
+        &[
+            row("Song.MP3", false, 10, true),
+            row("clip.mjpeg", false, 10, true),
+            row("notes.TXT", false, 10, true),
+        ],
+        0,
+        3,
+    ));
+    assert_eq!(
+        tap_in(&mut files, &state, row_tag(0)),
+        Some(BusinessIntent::Media(
+            crate::shared::intent::MediaIntent::PlayMusic(FilePath::parse("mix/Song.MP3").unwrap())
+        ))
+    );
+    assert_eq!(
+        tap_in(&mut files, &state, row_tag(1)),
+        Some(BusinessIntent::Media(
+            crate::shared::intent::MediaIntent::PlayVideo(
+                FilePath::parse("mix/clip.mjpeg").unwrap()
+            )
+        ))
+    );
+    assert_eq!(
+        tap_in(&mut files, &state, row_tag(2)),
+        Some(BusinessIntent::Media(
+            crate::shared::intent::MediaIntent::OpenText(FilePath::parse("mix/notes.TXT").unwrap())
+        ))
+    );
+    files.apply_listing(listing("mix", &[row("readme.bin", false, 10, false)], 0, 1));
+    assert_eq!(
+        tap_in(&mut files, &state, row_tag(0)),
+        None,
+        "unknown extensions keep no action"
+    );
+    files.apply_listing(listing("mix", &[row("Song.MP3", false, 10, true)], 0, 1));
+
+    // Direct Enter from a non-touch caller takes the same media path.
+    assert_eq!(
+        apply(&mut files, &mut state, FileIntent::Enter(0)),
+        Some(Command::Media(crate::shared::model::MediaCommand::Open {
+            kind: crate::shared::model::LocalMediaKind::Music,
+            path: FilePath::parse("mix/Song.MP3").unwrap(),
+            generation: 1,
+        }))
+    );
+    state.backed.files = false;
+    assert_eq!(
+        tap_in(&mut files, &state, row_tag(0)),
+        None,
+        "a board without files has no media tap to dispatch"
+    );
+}
+
+#[test]
+fn local_media_marks_its_row_and_delete_or_rename_is_busy_after_returning() {
+    use crate::shared::intent::MediaIntent;
+    use crate::shared::model::{LocalMediaKind, MediaCommand};
+    let mut state = state(true);
+    let mut files = FilesService::default();
+    let track = FilePath::parse("music/loop.flac").unwrap();
+    files.apply_listing(listing(
+        "music",
+        &[row("loop.flac", false, 100, true)],
+        0,
+        1,
+    ));
+    let mut media = crate::services::media::MediaService;
+    assert_eq!(
+        media
+            .apply(
+                &BusinessIntent::Media(MediaIntent::PlayMusic(track)),
+                &mut state
+            )
+            .0,
+        Some(Command::Media(MediaCommand::Open {
+            kind: LocalMediaKind::Music,
+            path: track,
+            generation: 1,
+        }))
+    );
+    files.sync_media(Some(track));
+    let w = publish(&files);
+    assert!(w.rows[0].playing);
+    assert_eq!(w.playing, None, "recording playback latch stays empty");
+
+    // Leaving and coming back keeps the row marked from the same state.
+    files.on_leave();
+    files.on_enter();
+    files.apply_listing(listing(
+        "music",
+        &[row("loop.flac", false, 100, true)],
+        0,
+        1,
+    ));
+    files.sync_media(Some(track));
+    assert!(publish(&files).rows[0].playing);
+
+    // The file, and a directory containing it, are refused before the store sees a command.
+    assert_eq!(tap_in(&mut files, &state, delete_tag(0)), None);
+    assert_eq!(
+        tap_in(&mut files, &state, crate::shared::ui::widgets::dialog::OK),
+        Some(BusinessIntent::Files(FileIntent::Delete(0)))
+    );
+    assert_eq!(apply(&mut files, &mut state, FileIntent::Delete(0)), None);
+    let w = publish(&files);
+    assert_eq!(w.error, Some(FileError::Busy));
+    assert_eq!(w.dialog, FileDialog::None);
+    assert!(!w.busy);
+
+    assert_eq!(
+        apply(
+            &mut files,
+            &mut state,
+            FileIntent::Rename {
+                index: 0,
+                name: name_of("moved.flac").0,
+                len: 10,
+            }
+        ),
+        None
+    );
+    assert_eq!(publish(&files).error, Some(FileError::Busy));
+
+    state.local_media.path = FilePath::parse("music").unwrap();
+    assert!(state.local_media.protects_path("music/loop.flac"));
+    state.local_media.stop();
+    assert_eq!(
+        apply(&mut files, &mut state, FileIntent::Delete(0)),
+        Some(Command::Files(FileCommand::Delete { path: track }))
+    );
+}
+
+#[test]
+fn an_open_text_marks_its_row_and_refuses_delete_or_rename_as_busy() {
+    use crate::shared::intent::MediaIntent;
+    use crate::shared::model::{LocalMediaKind, MediaCommand};
+    let mut state = state(true);
+    let mut files = FilesService::default();
+    let note = FilePath::parse("notes/readme.txt").unwrap();
+    files.apply_listing(listing(
+        "notes",
+        &[row("readme.txt", false, 12, true)],
+        0,
+        1,
+    ));
+    let mut media = crate::services::media::MediaService;
+    assert_eq!(
+        media
+            .apply(
+                &BusinessIntent::Media(MediaIntent::OpenText(note)),
+                &mut state
+            )
+            .0,
+        Some(Command::Media(MediaCommand::Open {
+            kind: LocalMediaKind::Text,
+            path: note,
+            generation: 1,
+        }))
+    );
+    files.sync_media(Some(note));
+    assert!(publish(&files).rows[0].playing);
+
+    assert_eq!(apply(&mut files, &mut state, FileIntent::Delete(0)), None);
+    assert_eq!(publish(&files).error, Some(FileError::Busy));
+    assert_eq!(
+        apply(
+            &mut files,
+            &mut state,
+            FileIntent::Rename {
+                index: 0,
+                name: name_of("renamed.txt").0,
+                len: 11,
+            }
+        ),
+        None
+    );
+    assert_eq!(publish(&files).error, Some(FileError::Busy));
 }
 
 #[test]

@@ -4,26 +4,31 @@
 
 pub use crate::drivers::input::{GestureEvent, InputEvent, LONG_PRESS_MS};
 pub use crate::shared::i18n::Msg;
-pub use crate::shared::intent::{BusinessIntent, InputIntent, copy_intent};
+pub use crate::shared::intent::{BusinessIntent, InputIntent, NavigationIntent, copy_intent};
 pub use crate::shared::model::{DeviceState, ScrollBarMode};
 pub use crate::shared::page::{Body, bar};
+pub use crate::shared::route::PageId;
 pub use crate::shared::snapshot::{
     FrameSnapshot, PageContext, PageSnapshot, ScrollAreaViewData, ScrollFrame, TEXT_AREAS,
     TEXT_LINES, TEXT_ROWS, TextLine, TextSnapshot,
 };
 pub use crate::shared::surface::{finish, headless};
+pub use crate::shared::text::{TEXT_WINDOW_BYTES, TextPageData};
 pub use crate::shared::ui::foundation::select::SelectSession;
 pub use crate::shared::ui::foundation::selection::{Selection, Side};
 pub use crate::shared::ui::foundation::tag::Tag;
+pub use crate::shared::ui::foundation::theme::ButtonKind;
 pub use crate::shared::ui::interaction::scroll::{BAR, DRAG_SLOP, LINE_PX, Scroll, ScrollConfig};
-pub use crate::shared::ui::widgets::{CopyBar, SelectableText, SelectionAction, SelectionHandles};
+pub use crate::shared::ui::widgets::{
+    Button, CopyBar, SelectableText, SelectionAction, SelectionHandles,
+};
 pub use crate::ui::font::{Face, Metrics as FontMetrics};
 pub use crate::ui::panel::{LINE, ROW_PITCH};
 pub use crate::ui::text::format_u16;
 pub use crate::ui::typeset;
 pub use crate::ui::{
-    Children, Color, Each, FontWeight, Layout, Length, NodeId, PaintScreen, Rect, ScrollId, Style,
-    Ui, Widget,
+    Children, Color, Each, Either, FontWeight, Layout, Length, NodeId, PaintScreen, Rect, ScrollId,
+    Style, Ui, Widget,
 };
 
 pub use crate::shared::pages::layer::{LocalPage, PageDescriptor, Service};
@@ -41,6 +46,9 @@ pub const GRAB: i32 = 12;
 
 /// How far past a bar's own line its handle still answers, above the top and below the bottom.
 pub const GRAB_Y: i32 = 8;
+
+/// The reading-mode return control; clear of widget and selection tags.
+pub const TAG_FILES: u16 = 970;
 
 /// The rest before a press opens the selection live. The recognizer's own hold threshold, so a
 /// lift at the same moment still reads as a hold.
@@ -65,13 +73,37 @@ pub const GUTTER_PX: i32 = 2 * BAR as i32;
 pub const GLYPH_PX: u8 = LINE as u8;
 const _: () = assert!(LINE_PX == GLYPH_PX as i16);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TextContent {
     pub lines: [TextLine; TEXT_LINES],
     pub line_count: u8,
     pub rows: [u16; TEXT_ROWS],
     pub missing: u16,
     pub ascii: bool,
+    pub window: [u8; TEXT_WINDOW_BYTES],
+    pub window_len: u16,
+    pub file: bool,
+    pub page: u16,
+    pub more: bool,
+    pub limited: bool,
+}
+
+impl Default for TextContent {
+    fn default() -> Self {
+        Self {
+            lines: [TextLine::default(); TEXT_LINES],
+            line_count: 0,
+            rows: [0; TEXT_ROWS],
+            missing: 0,
+            ascii: false,
+            window: [0; TEXT_WINDOW_BYTES],
+            window_len: 0,
+            file: false,
+            page: 0,
+            more: false,
+            limited: false,
+        }
+    }
 }
 
 impl TextContent {
@@ -84,7 +116,75 @@ impl TextContent {
             ascii: self.ascii,
             selection: None,
             active: 0,
+            window: self.window,
+            window_len: self.window_len,
+            file: self.file,
+            page: self.page,
+            more: self.more,
+            limited: self.limited,
         }
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        let len = usize::from(self.window_len).min(TEXT_WINDOW_BYTES);
+        &self.window[..len]
+    }
+
+    pub fn load_specimen(&mut self, width: i32) {
+        let len = WRAP_RUN.len().min(TEXT_WINDOW_BYTES);
+        self.window = [0; TEXT_WINDOW_BYTES];
+        self.window[..len].copy_from_slice(&WRAP_RUN[..len]);
+        self.window_len = len as u16;
+        self.file = false;
+        self.page = 0;
+        self.more = false;
+        self.limited = false;
+        self.reflow(width);
+    }
+
+    pub fn load_page(&mut self, data: &TextPageData, width: i32) {
+        let len = usize::from(data.len).min(TEXT_WINDOW_BYTES);
+        self.window = [0; TEXT_WINDOW_BYTES];
+        self.window[..len].copy_from_slice(&data.window[..len]);
+        self.window_len = len as u16;
+        self.file = true;
+        self.page = data.page;
+        self.more = data.more;
+        self.limited = data.limited;
+        self.reflow(width);
+    }
+
+    pub fn reflow(&mut self, width: i32) {
+        let face = Face::new();
+        let width = usize::try_from(width.max(1)).unwrap_or(1);
+        let paragraph = typeset::wrap(
+            self.bytes(),
+            width,
+            TEXT_LINES,
+            FontMetrics::at(u16::from(WRAP_PX)),
+        );
+        self.lines = [TextLine::default(); TEXT_LINES];
+        for (slot, line) in self
+            .lines
+            .iter_mut()
+            .zip(paragraph.lines[..paragraph.count].iter())
+        {
+            *slot = TextLine {
+                start: line.start as u16,
+                end: line.end as u16,
+                width: line.width as u16,
+            };
+        }
+        self.line_count = paragraph.count as u8;
+        for (slot, row) in self.rows.iter_mut().zip(ROWS) {
+            *slot = face.measure(row) as u16;
+        }
+        self.missing = if self.file {
+            missing_of(&face, self.bytes())
+        } else {
+            missing(&face)
+        };
+        self.ascii = ascii_complete(&face);
     }
 }
 
@@ -110,6 +210,12 @@ pub struct TextPage {
     pub hold: Option<Hold>,
     /// The finger whose hold opened the selection; its release belongs to the selection.
     pub live: Option<u8>,
+    /// Width the current window was wrapped at, updated when the region remeasures.
+    pub wrap_width: i32,
+    /// A page turn has been earned by scrolling to the bottom and waits for the coordinator.
+    pub next_requested: bool,
+    /// The worker already owns the next-page request; cleared when the page lands.
+    pub next_waiting: bool,
 }
 
 impl Default for TextPage {
@@ -139,6 +245,9 @@ impl Default for TextPage {
             active: 0,
             hold: None,
             live: None,
+            wrap_width: width,
+            next_requested: false,
+            next_waiting: false,
         }
     }
 }
@@ -156,6 +265,15 @@ impl LocalPage for TextPage {
             self.scroll.feed(op, layout, None);
             return None;
         };
+        if let GestureEvent::Tap { x, y, .. } = gesture
+            && layout
+                .hit(i32::from(x), i32::from(y))
+                .is_some_and(|hit| hit.tag == TAG_FILES)
+        {
+            return Some(BusinessIntent::Navigation(NavigationIntent::Go(
+                PageId::Files.code(),
+            )));
+        }
         let release = release_id(gesture);
         // The lift of a hold that already opened the selection belongs to the selection.
         if let (Some(live), Some(id)) = (self.live, release)
@@ -193,7 +311,7 @@ impl LocalPage for TextPage {
                         self.active = area;
                     }
                     let at = self.offset_at(area, x, y);
-                    self.session.begin(self.doc(area), at);
+                    self.begin_selection(area, at);
                     return None;
                 }
             }
@@ -338,24 +456,86 @@ impl LocalPage for TextPage {
         self.scroll.tick(step_ms);
         self.hold_tick(step_ms);
         self.auto_scroll(step_ms);
+        self.check_next_page();
+    }
+
+    fn remeasure(&mut self, layout: &Layout) {
+        self.scroll.remeasure(layout);
+        let width = self.scroll.areas()[0].rect.w.max(0);
+        if width > 0 && width != self.wrap_width {
+            self.wrap_width = width;
+            self.text.reflow(width);
+        }
     }
 
     fn on_leave(&mut self) {
-        self.scroll.reset();
-        self.session.clear();
-        self.hold = None;
-        self.live = None;
+        if self.text.file {
+            self.text.load_specimen(self.wrap_width);
+        }
+        self.reset_view();
     }
 }
 
 impl TextPage {
     /// The document a region selects over: the paragraph, or the rows joined by newlines.
-    pub fn doc(&self, area: usize) -> &'static [u8] {
-        if area == 1 { &GLYPH_DOC } else { WRAP_RUN }
+    pub fn doc(&self, area: usize) -> &[u8] {
+        if area == 1 {
+            &GLYPH_DOC
+        } else {
+            self.text.bytes()
+        }
     }
 
-    pub fn active_doc(&self) -> &'static [u8] {
+    pub fn active_doc(&self) -> &[u8] {
         self.doc(self.active)
+    }
+
+    fn begin_selection(&mut self, area: usize, at: u16) -> bool {
+        if area == 1 {
+            self.session.begin(&GLYPH_DOC, at)
+        } else {
+            self.session.begin(self.text.bytes(), at)
+        }
+    }
+
+    /// Replaces the page's document window with one worker page.
+    pub fn load_document(&mut self, data: &TextPageData) {
+        self.text.load_page(data, self.wrap_width);
+        self.reset_view();
+    }
+
+    /// Restores the built-in specimen document.
+    pub fn clear_document(&mut self) {
+        self.text.load_specimen(self.wrap_width);
+        self.reset_view();
+    }
+
+    /// The coordinator takes the earned next-page request once.
+    pub fn take_next_request(&mut self) -> bool {
+        core::mem::take(&mut self.next_requested)
+    }
+
+    fn reset_view(&mut self) {
+        self.scroll.reset();
+        self.session.clear();
+        self.active = 0;
+        self.hold = None;
+        self.live = None;
+        self.next_requested = false;
+        self.next_waiting = false;
+    }
+
+    fn check_next_page(&mut self) {
+        if !self.text.file || !self.text.more || self.next_waiting {
+            return;
+        }
+        let area = self.scroll.areas()[0];
+        let line = i32::from(self.line_px(0)).max(1);
+        let offset = i32::from(area.offset);
+        if area.max() > 0 && offset >= i32::from(area.max()) - line {
+            self.next_waiting = true;
+            self.next_requested = true;
+        }
     }
 
     /// The pitch of a region's lines.
@@ -373,7 +553,12 @@ impl TextPage {
             glyph_point_of(offset)
         } else {
             let lines = &self.text.lines[..usize::from(self.text.line_count)];
-            wrap_point_of(lines, i32::from(self.line_px(0)).max(1), offset)
+            wrap_point_of_in(
+                self.text.bytes(),
+                lines,
+                i32::from(self.line_px(0)).max(1),
+                offset,
+            )
         }
     }
 
@@ -421,10 +606,8 @@ impl TextPage {
         let metrics = FontMetrics::at(u16::from(WRAP_PX));
         let mut pen = area.rect.x;
         let mut at = start;
-        for ch in core::str::from_utf8(&WRAP_RUN[start..end])
-            .unwrap_or("")
-            .chars()
-        {
+        let run = self.text.bytes().get(start..end).unwrap_or(b"");
+        for ch in core::str::from_utf8(run).unwrap_or("").chars() {
             let advance = metrics.advance(ch) as i32;
             if x < pen + advance / 2 {
                 return at as u16;
@@ -526,7 +709,7 @@ impl TextPage {
         };
         let area = usize::from(area);
         let at = self.offset_at(area, hold.x, hold.y);
-        if !self.session.begin(self.doc(area), at) {
+        if !self.begin_selection(area, at) {
             // Nothing to select: leave the box claimed so the lift's long press still runs.
             return;
         }
@@ -553,6 +736,14 @@ pub fn wrap_line_px() -> i16 {
 
 /// The content point of a paragraph byte offset: the pen inside its line and the line's top.
 pub fn wrap_point_of(lines: &[TextLine], line_h: i32, offset: u16) -> (i32, i32) {
+    wrap_point_of_in(WRAP_RUN, lines, line_h, offset)
+}
+
+/// The same point measured in an arbitrary document window.
+pub fn wrap_point_of_in(text: &[u8], lines: &[TextLine], line_h: i32, offset: u16) -> (i32, i32) {
+    if lines.is_empty() {
+        return (0, 0);
+    }
     let metrics = FontMetrics::at(u16::from(WRAP_PX));
     let mut picked = lines.len().saturating_sub(1);
     for (index, line) in lines.iter().enumerate() {
@@ -564,11 +755,9 @@ pub fn wrap_point_of(lines: &[TextLine], line_h: i32, offset: u16) -> (i32, i32)
     let line = lines[picked];
     let start = usize::from(line.start);
     let end = usize::from(offset).clamp(start, usize::from(line.end));
+    let run = text.get(start..end).unwrap_or(b"");
     let mut pen = 0i32;
-    for ch in core::str::from_utf8(&WRAP_RUN[start..end])
-        .unwrap_or("")
-        .chars()
-    {
+    for ch in core::str::from_utf8(run).unwrap_or("").chars() {
         pen += metrics.advance(ch) as i32;
     }
     (pen, picked as i32 * line_h)
@@ -606,38 +795,15 @@ pub fn glyph_points(sel: Selection) -> [(i16, i16); 2] {
 }
 
 pub fn text_layout(width: i32) -> TextContent {
-    let face = Face::new();
-    let width = usize::try_from(width.max(1)).unwrap_or(1);
-    let paragraph = typeset::wrap(
-        WRAP_RUN,
-        width,
-        TEXT_LINES,
-        FontMetrics::at(u16::from(WRAP_PX)),
-    );
     let mut text = TextContent::default();
-    for (slot, line) in text
-        .lines
-        .iter_mut()
-        .zip(paragraph.lines[..paragraph.count].iter())
-    {
-        *slot = TextLine {
-            start: line.start as u16,
-            end: line.end as u16,
-            width: line.width as u16,
-        };
-    }
-    text.line_count = paragraph.count as u8;
-    for (slot, row) in text.rows.iter_mut().zip(ROWS) {
-        *slot = face.measure(row) as u16;
-    }
-    text.missing = missing(&face);
-    text.ascii = ascii_complete(&face);
+    text.load_specimen(width);
     text
 }
 
 pub fn declare(ctx: &PageContext<'_>) -> impl Children {
     let snapshot = ctx.snapshot;
     let text = &snapshot.pages.text;
+    let window = &text.window[..usize::from(text.window_len).min(TEXT_WINDOW_BYTES)];
     let accent = crate::shared::page::theme(snapshot).accent;
     let selection = text.selection.filter(|sel| !sel.is_empty());
     let wrap_selection = if text.active == 0 { selection } else { None };
@@ -659,8 +825,8 @@ pub fn declare(ctx: &PageContext<'_>) -> impl Children {
         } else {
             let lines = &text.lines[..usize::from(text.line_count)];
             let line_h = i32::from(wrap_line_px()).max(1);
-            let (sx, sy) = wrap_point_of(lines, line_h, sel.start() as u16);
-            let (ex, ey) = wrap_point_of(lines, line_h, sel.end() as u16);
+            let (sx, sy) = wrap_point_of_in(window, lines, line_h, sel.start() as u16);
+            let (ex, ey) = wrap_point_of_in(window, lines, line_h, sel.end() as u16);
             SelectionHandles::new(
                 [(sx as i16, sy as i16), (ex as i16, ey as i16)],
                 line_h as i16,
@@ -670,7 +836,15 @@ pub fn declare(ctx: &PageContext<'_>) -> impl Children {
     });
     let wrap_handles = if text.active == 0 { handles } else { None };
     let glyph_handles = if text.active == 1 { handles } else { None };
+    let back = Either::new(
+        text.file,
+        Button::new(Msg::PageFiles.bytes(lang))
+            .kind(ButtonKind::Text)
+            .tag(TAG_FILES),
+        (),
+    );
     Body((
+        back,
         Coverage(*text),
         Region::new(
             WRAP,
@@ -682,7 +856,9 @@ pub fn declare(ctx: &PageContext<'_>) -> impl Children {
                         .iter()
                         .enumerate(),
                     move |(index, line): (usize, &TextLine)| WrapLine {
-                        run: &WRAP_RUN[usize::from(line.start)..usize::from(line.end)],
+                        run: window
+                            .get(usize::from(line.start)..usize::from(line.end))
+                            .unwrap_or(b""),
                         width: width_of(line.width),
                         base: line.start,
                         selection: wrap_selection,
@@ -724,12 +900,22 @@ pub struct Coverage(TextSnapshot);
 impl Widget for Coverage {
     fn build(self, ui: &mut Ui<'_, '_>) -> NodeId {
         let text = self.0;
-        let mut buf = [0u8; 48];
+        let mut buf = [0u8; 96];
         let mut n = append(&mut buf, 0, b"TEXT 12+24PX 6/12 ASCII ");
         let ascii: &[u8] = if text.ascii { b"95/95" } else { b"---" };
         n = append(&mut buf, n, ascii);
         n = append(&mut buf, n, b" MISS ");
         n = append(&mut buf, n, &format_u16(text.missing));
+        if text.file {
+            n = append(&mut buf, n, b" READ P");
+            n = append(&mut buf, n, &format_u16(text.page));
+            if text.more {
+                n = append(&mut buf, n, b"+");
+            }
+            if text.limited {
+                n = append(&mut buf, n, b" LIMIT");
+            }
+        }
         ui.text(&buf[..n], Style::new().nowrap())
     }
 }
@@ -933,10 +1119,16 @@ pub fn ascii_complete(face: &Face) -> bool {
 pub fn missing(face: &Face) -> u16 {
     let mut count = 0u16;
     for run in ROWS.iter().copied().chain([WRAP_RUN]) {
-        for ch in core::str::from_utf8(run).unwrap_or_default().chars() {
-            if !ch.is_control() && !face.has(ch) {
-                count = count.saturating_add(1);
-            }
+        count = count.saturating_add(missing_of(face, run));
+    }
+    count
+}
+
+pub fn missing_of(face: &Face, run: &[u8]) -> u16 {
+    let mut count = 0u16;
+    for ch in core::str::from_utf8(run).unwrap_or_default().chars() {
+        if !ch.is_control() && !face.has(ch) {
+            count = count.saturating_add(1);
         }
     }
     count

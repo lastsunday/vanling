@@ -89,6 +89,10 @@ Speaker 页把五个提示音画成可点的两行按钮（3 + 2，每颗 98×44
 
 `from_midi` 跳过一切耳标用不上的事件（轨道名、program change、CC、sysex）而不是拒绝文件：DAW 默认就往文件里写这些，因为带了就拒，等于让唯一在用的授权工具变成唯一不好使的那个。轨道按文件顺序首尾相接——一段跨轨的音乐是一个声音，不是几个，分开读会静默地只放第一轨。
 
+### 本地音乐与视频（阶段 4/5）
+
+本地音乐源不是页面提示音，也不经过 WebSocket：`MediaEngine` 的 `StoredCodec` 从 `SharedStorage` 按 4 KiB 块读文件，经 WAV/Opus/MP3/FLAC 解码并重采样成 16 kHz 单声道 i16，由 `DeviceSink` 的独立 `MixHandle` 推进总混音器（与远端语音/文件回放同一条流通道和 3× 上采样路径，不占 one-shot 源槽）。起播 4,800 样本（300 ms）门控、自然播完排空后关闭淡出、切换曲目先关旧通道再开新通道的规则与远端流一致；本地音乐与录音/录音回放互斥。相位由 `LocalMediaState`（`Idle`/`Opening`/`Active`/`Failed`，另带 `paused`）报告，不从 `PlaybackState` 推断；音量仍共用 `set_volume`。本地视频（阶段 5，MJPEG→RGB565）只写面板帧缓冲，不打开音频通道、不发声。
+
 ### ramp 是推断出来的，不是声明的
 
 MIDI 只有 note on / note off，没有包络。而音从阶跃边起止就是 click。

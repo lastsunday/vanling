@@ -220,7 +220,8 @@ IOT_PORT=/dev/cu.usbmodem1422301 moon run iot:flash-probe-wifi-s3
 | [HTTPS、WebSocket 与实时媒体记录](@/records/iot/https-ws.md) | 证书与 mDNS、rustls unbuffered、`describe`/manifest 与状态 diff、媒体帧、音量映射 |
 | [回声消除实现记录](@/records/iot/aec.md) | 验收基准、延迟搜索、CPU 预算、被否方案 |
 | [运行期改 CPU 频率记录](@/records/iot/clock.md) | 越界写寄存器、切频代价、表跟着芯片走 |
-| [TF 卡（SD 卡）探针记录](@/records/iot/sdcard.md) | 1-bit 裸读、exFAT/FAT32 后端与实测、长文件名、空间扫描、TF 录音存储、文件管理、系统日志与设备 Files 页、未测项 |
+| [TF 卡（SD 卡）探针记录](@/records/iot/sdcard.md) | 1-bit 裸读、exFAT/FAT32 后端与实测、长文件名、空间扫描、TF 录音存储、文件管理、系统日志与设备 Files 页、读卡并发与保护、未测项 |
+| [本地媒体实现记录（文本 / 音乐 / 视频）](@/records/iot/local-media.md) | 分区与解码器选型、文本阅读、WAV/Opus/MP3/FLAC 音乐、MJPEG 视频双缓冲与 10 fps 上限、仲裁与保护、真机读数与未测项 |
 | [高级组件与 Feed](@/records/iot/widgets.md) | 组件/页面分层、`LocalPage`、手势与滚动、被否抽象 |
 | [页脚时钟与 SNTP 记录](@/records/iot/time.md) | 时间来源降级、3 秒瞬时提示、页脚布局、SNTP 报文与实测 |
 | [检查任务与缓存记录](@/records/iot/tasks.md) | moon 缓存键、`check-features`、C6 检查改宿主 |

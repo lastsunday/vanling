@@ -198,6 +198,41 @@ export class FileClient {
     }
   }
 
+  async openText(path: string): Promise<void> {
+    const body = await this.request({ action: 'openText', path });
+    if (body.action !== 'openText') {
+      throw new Error('the device sent an invalid openText reply');
+    }
+  }
+
+  async playMedia(path: string): Promise<void> {
+    const body = await this.request({ action: 'playMedia', path });
+    if (body.action !== 'playMedia') {
+      throw new Error('the device sent an invalid playMedia reply');
+    }
+  }
+
+  async stopMedia(): Promise<void> {
+    const body = await this.request({ action: 'stopMedia' });
+    if (body.action !== 'stopMedia') {
+      throw new Error('the device sent an invalid stopMedia reply');
+    }
+  }
+
+  async pauseMedia(): Promise<void> {
+    const body = await this.request({ action: 'pauseMedia' });
+    if (body.action !== 'pauseMedia') {
+      throw new Error('the device sent an invalid pauseMedia reply');
+    }
+  }
+
+  async resumeMedia(): Promise<void> {
+    const body = await this.request({ action: 'resumeMedia' });
+    if (body.action !== 'resumeMedia') {
+      throw new Error('the device sent an invalid resumeMedia reply');
+    }
+  }
+
   async cancel(transfer: number): Promise<void> {
     try {
       // Cancellation stays available after dispose so the device can drop its staged file.
@@ -738,6 +773,29 @@ export function isAudioName(name: string): boolean {
 
 export function isTextName(name: string): boolean {
   return fileMimeType(name).startsWith('text/');
+}
+
+const MUSIC_EXTENSIONS = new Set(['opus', 'ogg', 'wav', 'mp3', 'flac']);
+const VIDEO_EXTENSIONS = new Set(['mjpg', 'mjpeg']);
+
+function extensionOf(name: string): string | null {
+  const dot = name.lastIndexOf('.');
+  if (dot <= 0 || dot === name.length - 1) {
+    return null;
+  }
+  return name.slice(dot + 1).toLowerCase();
+}
+
+/** Formats the device's own music decoder accepts; other audio stays browser-preview only. */
+export function isMusicName(name: string): boolean {
+  const ext = extensionOf(name);
+  return ext !== null && MUSIC_EXTENSIONS.has(ext);
+}
+
+/** MJPEG frame sequences the device's panel can play locally. */
+export function isVideoName(name: string): boolean {
+  const ext = extensionOf(name);
+  return ext !== null && VIDEO_EXTENSIONS.has(ext);
 }
 
 /** Decodes text files for preview; binary or oversized payloads come back as null. */

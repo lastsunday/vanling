@@ -860,7 +860,7 @@ fn the_manifest_follows_the_board_capabilities_and_keeps_assets_optional() {
     );
     assert!(
         text.contains(
-            r#"{"type":"files","instance":0,"version":"1.0","fields":["backed","sensors"],"groups":["files"],"actions":["files"]}"#
+            r#"{"type":"files","instance":0,"version":"1.0","fields":["backed","sensors","local_media"],"groups":["files"],"actions":["files"]}"#
         ),
         "{text}"
     );

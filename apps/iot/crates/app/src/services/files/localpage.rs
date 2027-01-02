@@ -1,11 +1,11 @@
 //! The Files page: its listing, its edit dialog and the commands a file action owes.
 
 use crate::shared::intent::{
-    BusinessIntent, FileIntent, GestureIntent, InputIntent, Key, RecordingIntent,
+    BusinessIntent, FileIntent, GestureIntent, InputIntent, Key, MediaIntent, RecordingIntent,
 };
 use crate::shared::model::{
     Command, DeviceState, FILE_NAME_BYTES, FILE_ROWS, FileCommand, FileError, FilePath,
-    recording_id_at,
+    LocalMediaKind, media_kind_for_path, recording_id_at,
 };
 use crate::shared::pages::files::{self, FileAction, TAG_FIELD, action_of};
 use crate::shared::snapshot::{FileDialog, FileRow, FilesSnapshot, PageSnapshot};
@@ -59,6 +59,7 @@ pub(super) struct FilesPageState {
     marquee_offset: u16,
     marquee_ms: u16,
     touch: Option<RowTouch>,
+    local_media: Option<FilePath>,
 }
 
 impl Default for FilesPageState {
@@ -83,6 +84,7 @@ impl Default for FilesPageState {
             marquee_offset: 0,
             marquee_ms: 0,
             touch: None,
+            local_media: None,
         }
     }
 }
@@ -118,12 +120,15 @@ impl FilesPageState {
     fn mark_playing(&mut self, playing: Option<u8>) {
         self.listing.playing = playing;
         let path = self.listing.path;
+        let local = self.local_media;
         for index in 0..usize::from(self.listing.row_count.min(FILE_ROWS as u8)) {
             let row = &mut self.listing.rows[index];
             let name = core::str::from_utf8(row.name()).unwrap_or("");
-            row.playing = row.playable
-                && playing.is_some()
-                && recording_id_at(path.as_str(), name) == playing;
+            let recorded = playing.is_some() && recording_id_at(path.as_str(), name) == playing;
+            let local_active = local.is_some_and(|active| {
+                !row.is_dir && join_visible(path.as_str(), name) == Some(active)
+            });
+            row.playing = row.playable && (recorded || local_active);
         }
     }
 
@@ -601,11 +606,7 @@ impl FilesPageState {
                         return None;
                     }
                 }
-                if self.row(index).is_some() {
-                    self.emit(FileIntent::Enter(index))
-                } else {
-                    None
-                }
+                self.enter_row(index)
             }
             FileAction::Delete(index) => self.begin_delete(index),
             FileAction::Rename(index) => {
@@ -645,6 +646,21 @@ impl FilesPageState {
         }
     }
 
+    fn enter_row(&self, index: u8) -> Option<BusinessIntent> {
+        let row = self.row(index)?;
+        let name = core::str::from_utf8(row.name()).ok()?;
+        if row.is_dir || recording_id_at(self.path(), name).is_some() {
+            return self.emit(FileIntent::Enter(index));
+        }
+        let path = join_visible(self.path(), name)?;
+        match media_kind_for_path(path.as_str()) {
+            LocalMediaKind::Text => Some(BusinessIntent::Media(MediaIntent::OpenText(path))),
+            LocalMediaKind::Music => Some(BusinessIntent::Media(MediaIntent::PlayMusic(path))),
+            LocalMediaKind::Video => Some(BusinessIntent::Media(MediaIntent::PlayVideo(path))),
+            LocalMediaKind::None => None,
+        }
+    }
+
     fn emit(&self, intent: FileIntent) -> Option<BusinessIntent> {
         Some(BusinessIntent::Files(intent))
     }
@@ -665,9 +681,10 @@ impl FilesPageState {
                     let name = core::str::from_utf8(row.name()).ok()?;
                     let next = join_visible(self.path(), name)?;
                     Some(self.begin_list(next, 0))
-                } else if row.playable {
-                    let name = core::str::from_utf8(row.name()).ok()?;
-                    let id = recording_id_at(self.path(), name)?;
+                } else if let Some(id) = core::str::from_utf8(row.name())
+                    .ok()
+                    .and_then(|name| recording_id_at(self.path(), name))
+                {
                     let intent = if state.recording.playing == Some(id) {
                         RecordingIntent::StopPlay
                     } else {
@@ -675,7 +692,13 @@ impl FilesPageState {
                     };
                     self.apply_record_intent(intent, state)
                 } else {
-                    None
+                    let name = core::str::from_utf8(row.name()).ok()?;
+                    let path = join_visible(self.path(), name)?;
+                    let kind = media_kind_for_path(path.as_str());
+                    if kind == LocalMediaKind::None {
+                        return None;
+                    }
+                    super::super::media::MediaService::open(state, kind, path)
                 }
             }
             FileIntent::Up => {
@@ -709,6 +732,12 @@ impl FilesPageState {
                 let row = self.row(index)?;
                 let name = core::str::from_utf8(row.name()).ok()?;
                 let path = join_visible(self.path(), name)?;
+                if state.local_media.protects_path(path.as_str()) {
+                    self.dialog = FileDialog::None;
+                    self.busy = false;
+                    self.error = Some(FileError::Busy);
+                    return None;
+                }
                 if let Some(id) = recording_id_at(self.path(), name)
                     && state.recording.contains(id)
                 {
@@ -750,6 +779,11 @@ impl FilesPageState {
                 if from == to {
                     return None;
                 }
+                if state.local_media.protects_path(from.as_str()) {
+                    self.busy = false;
+                    self.error = Some(FileError::Busy);
+                    return None;
+                }
                 self.busy = true;
                 self.error = None;
                 Some(Command::Files(FileCommand::Rename { from, to }))
@@ -776,7 +810,14 @@ impl FilesService {
         intent: FileIntent,
         state: &mut DeviceState,
     ) -> Option<Command> {
-        self.page.apply_intent(intent, state)
+        let command = self.page.apply_intent(intent, state);
+        let local = state
+            .local_media
+            .is_busy()
+            .then_some(state.local_media.path);
+        self.page.local_media = local;
+        self.page.mark_playing(state.recording.playing);
+        command
     }
 
     pub(super) fn apply_listing_impl(&mut self, listing: FilesPageListing) {
@@ -809,6 +850,11 @@ impl FilesService {
 
     pub(super) fn sync_playing_impl(&mut self, playing: Option<u8>) {
         self.page.mark_playing(playing);
+    }
+
+    pub(super) fn sync_media_impl(&mut self, path: Option<FilePath>) {
+        self.page.local_media = path;
+        self.page.mark_playing(self.page.listing.playing);
     }
 
     pub(super) fn request_reload_impl(&mut self) {

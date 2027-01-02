@@ -23,7 +23,53 @@ fn a_default_state_fits_the_document_buffer() {
         "{text}"
     );
     assert!(text.contains("\"env_sensors\":[]"), "{text}");
+    assert!(
+        text.contains(
+            "\"local_media\":{\"kind\":0,\"phase\":0,\"error\":0,\"paused\":false,\"path\":\"\"}"
+        ),
+        "{text}"
+    );
     assert_eq!(text.matches("\"mode\":").count(), MAX_LIGHTS, "{text}");
+}
+
+#[test]
+fn local_media_reports_the_open_file_and_diffs_as_its_own_group() {
+    use crate::shared::model::{DeviceState, FilePath, LocalMediaKind, LocalMediaPhase};
+
+    assert_eq!(field_mask("local_media"), Some(FIELD_LOCAL_MEDIA));
+    assert_eq!(fields_mask(Some("local_media")), FIELD_LOCAL_MEDIA);
+    assert_eq!(FIELD_LOCAL_MEDIA, 1 << 20);
+
+    let mut state = DeviceState::default();
+    let idle = WebState::snapshot(&state);
+    let mut out = [0u8; STATE_BYTES];
+    let len = idle
+        .json_fields(&mut out, FIELD_LOCAL_MEDIA)
+        .expect("idle group fits");
+    let text = core::str::from_utf8(&out[..len]).expect("ascii");
+    assert_eq!(
+        text,
+        r#"{"local_media":{"kind":0,"phase":0,"error":0,"paused":false,"path":""}}"#
+    );
+
+    state.local_media.open(
+        LocalMediaKind::Text,
+        FilePath::parse("notes/a\"b.txt").unwrap(),
+    );
+    state.local_media.phase = LocalMediaPhase::Active;
+    let active = WebState::snapshot(&state);
+    let len = active
+        .diff_fields(&idle, &mut out, FIELD_LOCAL_MEDIA)
+        .expect("active group fits");
+    let text = core::str::from_utf8(&out[..len]).expect("ascii");
+    assert_eq!(
+        text,
+        r#"{"local_media":{"kind":1,"phase":2,"error":0,"paused":false,"path":"notes/a\"b.txt"}}"#
+    );
+    let len = active
+        .diff_fields(&idle, &mut out, FIELD_DISPLAY)
+        .expect("masked out group is empty");
+    assert_eq!(&out[..len], b"{}");
 }
 
 #[test]
@@ -112,6 +158,13 @@ fn the_worst_case_state_still_fits_the_buffer() {
             bytes: u32::MAX,
         }; MAX_RECORDINGS],
         recording_count: MAX_RECORDINGS as u8,
+        local_media: WebLocalMedia {
+            kind: 3,
+            phase: 3,
+            error: 9,
+            paused: true,
+            path: FilePath::from_bytes(&[b'x'; 128]).expect("max path"),
+        },
         env_availability: 3,
         env_sensors: {
             use crate::shared::model::{SENSOR_READY, SensorEntry};

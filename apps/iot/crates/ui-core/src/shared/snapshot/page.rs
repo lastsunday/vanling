@@ -202,17 +202,44 @@ impl ScrollShift {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TextSnapshot {
     pub lines: [TextLine; TEXT_LINES],
     pub line_count: u8,
     pub rows: [u16; TEXT_ROWS],
-    /// Computed once: the face never changes.
     pub missing: u16,
     pub ascii: bool,
     pub selection: Option<Selection>,
     /// 0 is the paragraph, 1 the glyph rows.
     pub active: u8,
+    /// The current document window, copied from the bounded page buffer.
+    pub window: [u8; crate::shared::text::TEXT_WINDOW_BYTES],
+    pub window_len: u16,
+    /// True for a file opened from storage; false is the built-in specimen page.
+    pub file: bool,
+    pub page: u16,
+    pub more: bool,
+    pub limited: bool,
+}
+
+impl Default for TextSnapshot {
+    fn default() -> Self {
+        Self {
+            lines: [TextLine::default(); TEXT_LINES],
+            line_count: 0,
+            rows: [0; TEXT_ROWS],
+            missing: 0,
+            ascii: false,
+            selection: None,
+            active: 0,
+            window: [0; crate::shared::text::TEXT_WINDOW_BYTES],
+            window_len: 0,
+            file: false,
+            page: 0,
+            more: false,
+            limited: false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

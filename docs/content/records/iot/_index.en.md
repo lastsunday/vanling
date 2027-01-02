@@ -3,8 +3,8 @@ title = "IoT Implementation Records"
 weight = 10
 sort_by = "weight"
 [extra]
-source_file_hash = "c8ea8ec666146943d41a918535f0ac5b7fed3913"
-translated_at = "2027-01-01T09:45:40Z"
+source_file_hash = "003bda23697693a565515db65fc103c7ecff4ffa"
+translated_at = "2027-01-02T08:49:18Z"
 +++
 
 <!-- doc-audience: ai -->
@@ -223,7 +223,8 @@ Without those two variables it still runs, it just says "this build was not told
 | [HTTPS, WebSocket and live media record](@/records/iot/https-ws.en.md) | Certificates and mDNS, rustls unbuffered, `describe`/manifest and state diffs, media frames, volume mapping |
 | [Echo cancellation record](@/records/iot/aec.en.md) | Acceptance reference, delay search, CPU budget, rejected approaches |
 | [Runtime CPU clock record](@/records/iot/clock.en.md) | Out-of-range register writes, switch cost, the table following the chip |
-| [TF card (SD card) probe record](@/records/iot/sdcard.en.md) | 1-bit raw read, exFAT/FAT32 backend and measurements, long names, space scan, TF recording store, file management, system logs and on-device Files page, unmeasured items |
+| [TF card (SD card) probe record](@/records/iot/sdcard.en.md) | 1-bit raw read, exFAT/FAT32 backend and measurements, long names, space scan, TF recording store, file management, system logs and on-device Files page, card-read concurrency and protection, unmeasured items |
+| [Local media implementation record (text / music / video)](@/records/iot/local-media.en.md) | Partition and decoder selection, text reading, WAV/Opus/MP3/FLAC music, MJPEG video double buffer and 10 fps cap, arbitration and protection, hardware readings and unmeasured items |
 | [Advanced widgets and Feed](@/records/iot/widgets.en.md) | Component/page layering, `LocalPage`, gestures and scrolling, rejected abstractions |
 | [Footer clock and SNTP record](@/records/iot/time.en.md) | Time source fallback, 3-second transient news, footer layout, SNTP wire format and measurements |
 | [Check tasks and caching record](@/records/iot/tasks.en.md) | moon's cache key, `check-features`, the C6 check moving to the host |

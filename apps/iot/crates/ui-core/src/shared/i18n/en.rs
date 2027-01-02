@@ -67,6 +67,7 @@ pub(super) const fn text(msg: Msg) -> &'static str {
         Msg::PageNetwork => "NETWORK",
         Msg::PageEnv => "ENV",
         Msg::PageText => "TEXT",
+        Msg::PageVideo => "VIDEO",
         Msg::PageWidgets => "WIDGETS",
         Msg::HoldBoot => "HOLD BOOT",
         Msg::Setup => "SETUP",
@@ -412,5 +413,10 @@ pub(super) const fn text(msg: Msg) -> &'static str {
         Msg::FilesIo => "Storage error",
         Msg::FilesReadOnly => "Read only",
         Msg::FilesUnsupported => "Unsupported",
+        Msg::VideoPause => "PAUSE",
+        Msg::VideoResume => "PLAY",
+        Msg::VideoPaused => "PAUSED",
+        Msg::VideoLoading => "LOADING",
+        Msg::VideoFailed => "VIDEO FAILED",
     }
 }

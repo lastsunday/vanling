@@ -29,6 +29,7 @@ pub mod speaker;
 pub mod splash;
 pub mod system;
 pub mod text;
+pub mod video;
 pub mod widgets;
 
 pub use layer::*;

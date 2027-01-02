@@ -127,6 +127,11 @@ impl DeviceManager {
         &self.services
     }
 
+    #[cfg(all(test, feature = "localpage"))]
+    pub(crate) fn services_mut(&mut self) -> &mut Services {
+        &mut self.services
+    }
+
     pub fn topology(&self) -> &Topology {
         &self.topology
     }

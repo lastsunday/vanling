@@ -14,4 +14,5 @@ pub mod service;
 pub mod snapshot;
 #[cfg(feature = "page-model")]
 pub mod surface;
+pub mod text;
 pub mod ui;

@@ -28,5 +28,7 @@ impl FilesService {
 
     pub(super) fn sync_playing_impl(&mut self, _playing: Option<u8>) {}
 
+    pub(super) fn sync_media_impl(&mut self, _path: Option<FilePath>) {}
+
     pub(super) fn request_reload_impl(&mut self) {}
 }

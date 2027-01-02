@@ -18,6 +18,7 @@ pub mod headless;
 pub mod http;
 pub mod light;
 pub mod lighting;
+pub mod media;
 pub mod nav;
 pub mod network;
 pub mod recording;
@@ -47,6 +48,7 @@ use self::http::HttpService;
 use self::light::LightService;
 use self::lighting::LightingService;
 use self::localpage::Pages;
+use self::media::MediaService;
 use self::nav::NavService;
 use self::network::NetworkService;
 use self::recording::RecordingService;
@@ -62,6 +64,7 @@ pub struct Services {
     nav: NavService,
     light: LightService,
     lighting: LightingService,
+    media: MediaService,
     settings: SettingsService,
     audio: AudioService,
     certificate: CertificateService,
@@ -110,6 +113,7 @@ impl Services {
                 self.settings.apply(intent, state)
             }
             BusinessIntent::Files(_) => self.files.apply(intent, state),
+            BusinessIntent::Media(_) => self.media.apply(intent, state),
         }
     }
 
@@ -131,6 +135,10 @@ impl Services {
 
     pub(crate) fn files_sync_playing(&mut self, playing: Option<u8>) {
         self.files.sync_playing(playing);
+    }
+
+    pub(crate) fn files_sync_media(&mut self, path: Option<FilePath>) {
+        self.files.sync_media(path);
     }
 
     pub(crate) fn files_request_reload(&mut self) {

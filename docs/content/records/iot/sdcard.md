@@ -113,6 +113,10 @@ TF 录音存储探针：先 `moon run iot:probe-recording-s3`，再 `IOT_PORT=<p
 
 宿主 `iot-app` 测试覆盖文件格式化、列表过滤/排序/分页、上传/覆盖/失败清理、活动录音保护、递归删除与越界拒绝、跨路径重命名、下载偏移读取、单上传限制、容量缓存与零字节上传（`moon run iot:test-nopage` 242 项通过）。`ws.rs` 的文件事件/正文单元测试与既有 speaker/pause 测试同处 `wifi` 门控；`moon run iot:check-s3`、`check-c6`、`check-host`、`check-features` 全部通过。
 
+`[测试，2027-01-01]` 设备 Files 页行点击收口到本地媒体：目录与 `recordings/*.vlr` 保持既有进入/录音动作，`.txt`（阅读）、`.opus/.ogg/.wav/.mp3/.flac`（音乐播放/停止）、`.mjpg/.mjpeg`（视频）按大小写不敏感扩展名经 `MediaIntent` 分发，其余扩展名无动作；同一音乐再次点击走停止。`FilesSnapshot` 行 `playing` 合并录音与本地媒体当前路径，返回 Files 页仍高亮；正在阅读/播放的路径及其父目录在服务层返回 `FileError::Busy`，同时 `MediaEngine` 打开时经 `FilesHub::protect_writer` 保护文件，关闭或失败释放。宿主测试覆盖扩展名/大小写/未知类型分发、行高亮、删除/重命名拒绝、空目录与无文件能力（C6）路径。
+
+`[测试/实测，2027-01-02]` 读卡并发与保护（阶段 4/5）：`SharedStorage` 用一把自旋锁串行化所有存储调用，文件列表/上传/下载/删除/重命名、录音追加、系统日志刷盘与本地媒体读会话共用这把锁，任何调用都不跨音频 feed 中断持有；本地文本/音乐/视频会话每步只在 media 工作者读一个 4 KiB 块（文本每步最多 8×64 B），读卡不进入渲染帧或 feed 循环。本地媒体打开时经 `protect_writer` 保护当前路径（含父/子目录）并拒绝删除/重命名；录音/录音回放占用或浏览器画面需求到达时协调器先停本地会话再继续。真机串行读读数：四首音乐夹具 893,757 B / 2,424,724 µs 约 368.6 KB/s，视频逐帧读 29–43 ms/帧；播放中删除/重命名/父目录均返回 `busy`。上述都是本地会话独占总线的串行测量，未测上传/录音与本地读同时进行时的锁等待或吞吐。
+
 `[测试，2026-12-31]` iot-ui 新增 `FileClient`（`src/files.ts`）与 `src/fileProtocol.ts`（协议类型、分帧与事件解析），经 `DeviceConnection.requestFiles`/`files` 事件接收，并在 `DeviceSession` 多标签中由 leader 直连、follower 经 `BroadcastChannel` 转发请求/事件/中断。`FilesPanel` 提供列表/网格切换、面包屑与上级、多选（悬停复选框、Ctrl/Cmd 点击、Shift 范围、移动端长按）、批量条与移动端底栏、拖放/粘贴/文件选择上传、逐文件进度/取消/重试/可折叠面板、右键/长按/`⋯` 菜单、F2 就地重命名、删除确认、图片/文本/音频预览（音频复用现有 Opus 解码）、元数据/容量预警/空态/骨架/错误重试、乐观更新与失败回滚，以及方向键、Enter、Space、F2、Delete、Esc、Ctrl/Cmd+A、Shift+F10 与 reduced motion。中英文案齐全，无 `console.log`。`moon run iot-ui:typecheck` 通过，`npx vitest run` 58 个文件 563 项通过（含新增 `tests/files.spec.ts` 9 项及连接/会话/清单/分区测试）。
 
 `[实测，2027-01-01]` S3 产品固件（与阶段 4 同版）在 exFAT 台架卡上经 `/ws` 完成端到端文件管理：根目录 `list` 返回 `logs/`、`recordings/` 与容量（`total=31913017344`）；`mkdir`、10,240 B 上传并下载回读逐字节校验、3,100 B 显式 `overwrite`、零字节文件创建并回读为空、`rename`、递归删除目录与清理后根目录恢复均通过；`..` 与 `.hidden` 路径被拒绝。上传走 2 KiB 块/8 KiB 窗口与进度事件，下载按偏移顺序校验并在 `FIN` 后收到 `complete`。写测试只用临时目录 `RW_VPROBE` 并在结束时删除。

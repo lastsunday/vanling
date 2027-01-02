@@ -26,7 +26,11 @@ import {
 } from '@mantine/core';
 import { useTranslation } from 'react-i18next';
 import type { ActionSender } from '../../action';
-import type { DeviceState } from '../../schemas';
+import {
+  BACKED,
+  LOCAL_MEDIA_PHASES,
+  type DeviceState,
+} from '../../schemas';
 import type { DeviceSession } from '../../session';
 import {
   FILE_LIST_LIMIT,
@@ -40,7 +44,9 @@ import {
   isAbortError,
   isAudioName,
   isImageName,
+  isMusicName,
   isTextName,
+  isVideoName,
   isVlrFile,
   joinPath,
   parentPath,
@@ -73,11 +79,15 @@ import {
   ListIcon,
   MoreIcon,
   MusicIcon,
+  PauseIcon,
+  PlayIcon,
   PlusIcon,
   RecordIcon,
   RefreshIcon,
+  StopIcon,
   TrashIcon,
   UploadIcon,
+  VideoIcon,
 } from '../Icons';
 
 const LONG_PRESS_MS = 550;
@@ -88,6 +98,19 @@ type PreviewKind = 'image' | 'audio' | 'text' | 'vlr' | 'other';
 type UploadStatus = 'queued' | 'uploading' | 'done' | 'error' | 'cancelled';
 
 type PanelError = { key: string } | { message: string };
+
+const LOCAL_MEDIA_ERROR_KEYS = [
+  'mediaErrorNone',
+  'mediaErrorUnavailable',
+  'mediaErrorNotFound',
+  'mediaErrorUnsupported',
+  'mediaErrorTooLarge',
+  'mediaErrorDecode',
+  'mediaErrorIo',
+  'mediaErrorBusy',
+  'mediaErrorNoOutput',
+  'mediaErrorInvalidText',
+] as const;
 
 interface UploadItem {
   id: number;
@@ -359,6 +382,10 @@ export function FilesPanel({
   const [dragOver, setDragOver] = useState(false);
 
   const [download, setDownload] = useState<DownloadState | null>(null);
+  const [openingText, setOpeningText] = useState<string | null>(null);
+  const openingTextRef = useRef(false);
+  const [mediaPending, setMediaPending] = useState(false);
+  const mediaPendingRef = useRef(false);
   const [archivePrompt, setArchivePrompt] = useState<ArchivePromptState | null>(
     null,
   );
@@ -1057,6 +1084,95 @@ export function FilesPanel({
     [],
   );
 
+  const storageAvailable =
+    state === undefined || (state.backed & BACKED.files) !== 0;
+  const panelPresent =
+    state === undefined || state.display?.panelPresent === true;
+  const showVideoOnDevice = storageAvailable && panelPresent;
+  const canOpenText =
+    online && storageAvailable && !openingText;
+  const canPlayMusic = online && storageAvailable && !mediaPending;
+  const canPlayVideo = canPlayMusic && panelPresent;
+
+  const openTextOnDevice = useCallback(
+    async (entry: FileEntry) => {
+      if (!client || !onlineRef.current || !storageAvailable || openingTextRef.current) {
+        return;
+      }
+      openingTextRef.current = true;
+      setOpeningText(entry.path);
+      setMenu(null);
+      setError(null);
+      try {
+        await client.openText(entry.path);
+      } catch (caught) {
+        setError({ message: messageOf(caught) });
+      } finally {
+        openingTextRef.current = false;
+        setOpeningText(null);
+      }
+    },
+    [client, storageAvailable],
+  );
+
+  const playMusicOnDevice = useCallback(
+    async (entry: FileEntry) => {
+      if (!client || !onlineRef.current || !storageAvailable || mediaPendingRef.current) {
+        return;
+      }
+      mediaPendingRef.current = true;
+      setMediaPending(true);
+      setMenu(null);
+      setError(null);
+      try {
+        await client.playMedia(entry.path);
+      } catch (caught) {
+        setError({ message: messageOf(caught) });
+      } finally {
+        mediaPendingRef.current = false;
+        setMediaPending(false);
+      }
+    },
+    [client, storageAvailable],
+  );
+
+  const stopMediaOnDevice = useCallback(async () => {
+    if (!client || !onlineRef.current || mediaPendingRef.current) {
+      return;
+    }
+    mediaPendingRef.current = true;
+    setMediaPending(true);
+    setError(null);
+    try {
+      await client.stopMedia();
+    } catch (caught) {
+      setError({ message: messageOf(caught) });
+    } finally {
+      mediaPendingRef.current = false;
+      setMediaPending(false);
+    }
+  }, [client]);
+
+  const pauseVideoOnDevice = useCallback(
+    async (resume: boolean) => {
+      if (!client || !onlineRef.current || mediaPendingRef.current) {
+        return;
+      }
+      mediaPendingRef.current = true;
+      setMediaPending(true);
+      setError(null);
+      try {
+        await (resume ? client.resumeMedia() : client.pauseMedia());
+      } catch (caught) {
+        setError({ message: messageOf(caught) });
+      } finally {
+        mediaPendingRef.current = false;
+        setMediaPending(false);
+      }
+    },
+    [client],
+  );
+
   // ----- Mutations ----------------------------------------------------------
   const beginRename = useCallback((entry: FileEntry) => {
     setMenu(null);
@@ -1592,6 +1708,28 @@ export function FilesPanel({
     space.free !== null &&
     space.total > 0 &&
     space.free / space.total < 0.1;
+  const localMedia = state?.local_media;
+  const activeLocalMedia =
+    localMedia && localMedia.kind !== 0 && localMedia.phase !== 0
+      ? localMedia
+      : null;
+  const textMedia =
+    activeLocalMedia && activeLocalMedia.kind === 1 ? activeLocalMedia : null;
+  const musicMedia =
+    activeLocalMedia && activeLocalMedia.kind === 2 ? activeLocalMedia : null;
+  const videoMedia =
+    activeLocalMedia && activeLocalMedia.kind === 3 ? activeLocalMedia : null;
+  const localMediaPhase = activeLocalMedia
+    ? (LOCAL_MEDIA_PHASES[activeLocalMedia.phase] ?? 'idle')
+    : 'idle';
+  const textMediaPhase = textMedia ? localMediaPhase : 'idle';
+  const mediaErrorKey =
+    LOCAL_MEDIA_ERROR_KEYS[activeLocalMedia?.error ?? 0] ??
+    LOCAL_MEDIA_ERROR_KEYS[0];
+  const isActiveMedia = (entryPath: string) =>
+    activeLocalMedia !== null &&
+    localMediaPhase !== 'failed' &&
+    activeLocalMedia.path === entryPath;
 
   const renderRenameInput = (entry: FileEntry) => (
     <TextInput
@@ -1687,7 +1825,7 @@ export function FilesPanel({
                   rowRefs.current.delete(entry.path);
                 }
               }}
-              className={`files-row${selected ? ' is-selected' : ''}${entry.dir ? ' is-dir' : ''}`}
+              className={`files-row${selected ? ' is-selected' : ''}${entry.dir ? ' is-dir' : ''}${isActiveMedia(entry.path) ? ' is-media' : ''}`}
               onClick={(event) => rowClick(event, entry)}
               onDoubleClick={(event) => rowDoubleClick(event, entry)}
               onContextMenu={(event) => rowContextMenu(event, entry)}
@@ -1766,7 +1904,7 @@ export function FilesPanel({
                 rowRefs.current.delete(entry.path);
               }
             }}
-            className={`files-card${selected ? ' is-selected' : ''}${entry.dir ? ' is-dir' : ''}`}
+            className={`files-card${selected ? ' is-selected' : ''}${entry.dir ? ' is-dir' : ''}${isActiveMedia(entry.path) ? ' is-media' : ''}`}
             onClick={(event) => rowClick(event, entry)}
             onDoubleClick={(event) => rowDoubleClick(event, entry)}
             onContextMenu={(event) => rowContextMenu(event, entry)}
@@ -1942,6 +2080,39 @@ export function FilesPanel({
                   <dd>{preview.entry.modified ?? '—'}</dd>
                 </dl>
                 <Group>
+                  {isTextName(preview.entry.name) ? (
+                    <Button
+                      size="xs"
+                      variant="light"
+                      leftSection={<FileIcon size={14} />}
+                      disabled={!canOpenText}
+                      onClick={() => void openTextOnDevice(preview.entry)}
+                    >
+                      {t('files.readOnDevice')}
+                    </Button>
+                  ) : null}
+                  {isMusicName(preview.entry.name) ? (
+                    <Button
+                      size="xs"
+                      variant="light"
+                      leftSection={<PlayIcon size={14} />}
+                      disabled={!canPlayMusic}
+                      onClick={() => void playMusicOnDevice(preview.entry)}
+                    >
+                      {t('files.playOnDevice')}
+                    </Button>
+                  ) : null}
+                  {isVideoName(preview.entry.name) && showVideoOnDevice ? (
+                    <Button
+                      size="xs"
+                      variant="light"
+                      leftSection={<VideoIcon size={14} />}
+                      disabled={!canPlayVideo}
+                      onClick={() => void playMusicOnDevice(preview.entry)}
+                    >
+                      {t('files.playOnDevice')}
+                    </Button>
+                  ) : null}
                   {preview.kind === 'vlr' ? (
                     <>
                       <Button
@@ -2197,6 +2368,142 @@ export function FilesPanel({
             </Group>
           </Group>
         </Alert>
+      ) : null}
+
+      {textMedia ? (
+        textMediaPhase === 'failed' ? (
+          <Alert color="red" className="files-error" role="alert">
+            <Text size="xs">
+              {t('files.deviceReadFailed', {
+                path: textMedia.path,
+                error: t(`files.${mediaErrorKey}`),
+              })}
+            </Text>
+          </Alert>
+        ) : (
+          <div className="files-transfer-bar files-media-bar" role="status">
+            <Group gap={6} wrap="nowrap">
+              {textMediaPhase === 'loading' ? (
+                <Loader size={12} />
+              ) : (
+                <FileIcon size={14} />
+              )}
+              <Text size="xs" truncate>
+                {textMediaPhase === 'loading'
+                  ? t('files.deviceOpening', { path: textMedia.path })
+                  : t('files.deviceReading', { path: textMedia.path })}
+              </Text>
+            </Group>
+          </div>
+        )
+      ) : null}
+
+      {musicMedia ? (
+        musicMedia.phase === 3 ? (
+          <Alert color="red" className="files-error" role="alert">
+            <Text size="xs">
+              {t('files.devicePlayFailed', {
+                path: musicMedia.path,
+                error: t(`files.${mediaErrorKey}`),
+              })}
+            </Text>
+          </Alert>
+        ) : (
+          <div className="files-transfer-bar files-media-bar" role="status">
+            <Group gap={6} wrap="nowrap" justify="space-between">
+              <Group gap={6} wrap="nowrap">
+                {musicMedia.phase === 1 ? (
+                  <Loader size={12} />
+                ) : (
+                  <MusicIcon size={14} />
+                )}
+                <Text size="xs" truncate>
+                  {musicMedia.phase === 1
+                    ? t('files.devicePlayOpening', { path: musicMedia.path })
+                    : t('files.devicePlaying', { path: musicMedia.path })}
+                </Text>
+              </Group>
+              <Button
+                size="compact-xs"
+                variant="subtle"
+                color="gray"
+                leftSection={<StopIcon size={12} />}
+                disabled={!online || mediaPending}
+                onClick={() => void stopMediaOnDevice()}
+              >
+                {t('files.stopOnDevice')}
+              </Button>
+            </Group>
+          </div>
+        )
+      ) : null}
+
+      {videoMedia ? (
+        videoMedia.phase === 3 ? (
+          <Alert color="red" className="files-error" role="alert">
+            <Text size="xs">
+              {t('files.devicePlayFailed', {
+                path: videoMedia.path,
+                error: t(`files.${mediaErrorKey}`),
+              })}
+            </Text>
+          </Alert>
+        ) : (
+          <div className="files-transfer-bar files-media-bar" role="status">
+            <Group gap={6} wrap="nowrap" justify="space-between">
+              <Group gap={6} wrap="nowrap">
+                {videoMedia.phase === 1 ? (
+                  <Loader size={12} />
+                ) : videoMedia.paused ? (
+                  <PauseIcon size={14} />
+                ) : (
+                  <VideoIcon size={14} />
+                )}
+                <Text size="xs" truncate>
+                  {videoMedia.phase === 1
+                    ? t('files.devicePlayOpening', { path: videoMedia.path })
+                    : videoMedia.paused
+                      ? t('files.devicePaused', { path: videoMedia.path })
+                      : t('files.devicePlaying', { path: videoMedia.path })}
+                </Text>
+              </Group>
+              <Group gap={4} wrap="nowrap">
+                {videoMedia.phase === 2 ? (
+                  <Button
+                    size="compact-xs"
+                    variant="subtle"
+                    color="gray"
+                    leftSection={
+                      videoMedia.paused ? (
+                        <PlayIcon size={12} />
+                      ) : (
+                        <PauseIcon size={12} />
+                      )
+                    }
+                    disabled={!online || mediaPending}
+                    onClick={() => void pauseVideoOnDevice(videoMedia.paused)}
+                  >
+                    {t(
+                      videoMedia.paused
+                        ? 'files.resumeOnDevice'
+                        : 'files.pauseOnDevice',
+                    )}
+                  </Button>
+                ) : null}
+                <Button
+                  size="compact-xs"
+                  variant="subtle"
+                  color="gray"
+                  leftSection={<StopIcon size={12} />}
+                  disabled={!online || mediaPending}
+                  onClick={() => void stopMediaOnDevice()}
+                >
+                  {t('files.stopOnDevice')}
+                </Button>
+              </Group>
+            </Group>
+          </div>
+        )
       ) : null}
 
       {!online ? (
@@ -2498,6 +2805,44 @@ export function FilesPanel({
               {menu.entry.dir ? t('files.open') : t('files.preview')}
             </span>
           </button>
+          {!menu.entry.dir && isTextName(menu.entry.name) ? (
+            <button
+              type="button"
+              role="menuitem"
+              className="files-menu-item"
+              disabled={!canOpenText}
+              onClick={() => void openTextOnDevice(menu.entry)}
+            >
+              <FileIcon size={15} />
+              <span>{t('files.readOnDevice')}</span>
+            </button>
+          ) : null}
+          {!menu.entry.dir && isMusicName(menu.entry.name) ? (
+            <button
+              type="button"
+              role="menuitem"
+              className="files-menu-item"
+              disabled={!canPlayMusic}
+              onClick={() => void playMusicOnDevice(menu.entry)}
+            >
+              <PlayIcon size={15} />
+              <span>{t('files.playOnDevice')}</span>
+            </button>
+          ) : null}
+          {!menu.entry.dir &&
+          isVideoName(menu.entry.name) &&
+          showVideoOnDevice ? (
+            <button
+              type="button"
+              role="menuitem"
+              className="files-menu-item"
+              disabled={!canPlayVideo}
+              onClick={() => void playMusicOnDevice(menu.entry)}
+            >
+              <VideoIcon size={15} />
+              <span>{t('files.playOnDevice')}</span>
+            </button>
+          ) : null}
           {menu.entry.dir ? (
             <button
               type="button"

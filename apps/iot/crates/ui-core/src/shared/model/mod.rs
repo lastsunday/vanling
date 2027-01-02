@@ -28,6 +28,8 @@ mod light;
 
 mod log_config;
 
+mod media;
+
 mod motion;
 
 mod network;
@@ -61,7 +63,7 @@ pub use self::certificate::{CertInfo, CertificateState, fingerprint_text};
 
 pub use self::clipboard::Clipboard;
 
-pub use self::command::{Command, FileCommand, SystemCommand};
+pub use self::command::{Command, FileCommand, MediaCommand, SystemCommand};
 
 pub use self::device::{DeviceFacts, DeviceState};
 
@@ -95,6 +97,11 @@ pub use self::time::{
 pub use self::light::{
     Backlight, Breath, COLOR_GROUPS, EFFECTS, GlassBreath, Glow, GlowPattern, GlowScope, LampLine,
     LightState, Notice, NoticeKind, PALETTE, PEAK_FLOOR, next_effect, trough,
+};
+
+pub use self::media::{
+    LocalMediaError, LocalMediaKind, LocalMediaPhase, LocalMediaState, media_kind_for_name,
+    media_kind_for_path,
 };
 
 pub use self::log_config::{

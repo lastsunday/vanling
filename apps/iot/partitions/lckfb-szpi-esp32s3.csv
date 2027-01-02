@@ -3,15 +3,14 @@
 # Two departures from the layout `espflash` writes by default, both forced by
 # facts rather than chosen:
 #
-# * **`factory` is 6 MB, not 1 MB.** The Wi-Fi driver links prebuilt blobs, which
+# * **`factory` is 10 MB, not 1 MB.** The Wi-Fi driver links prebuilt blobs, which
 #   is about a megabyte of code this firmware could not fit in the default slot
-#   alongside the camera's DMA tables and the panel's glyphs. 6 MB is what the
-#   reference firmware on the same 16 MB module gives each of its two OTA slots;
-#   one slot is all this repository builds, and the space past it is what makes a
-#   second slot possible later without moving everything. Note that the flash
-#   size has to travel with it: a 6 MB partition does not fit inside espflash's
-#   default 8 MB, so every S3 flash task passes `--flash-size 16mb` (the size
-#   `espflash board-info` reads off this part; see `iot/flashing.md`).
+#   alongside the camera's DMA tables and the panel's glyphs. The 6 MB slot that
+#   the reference firmware uses was 99.75% full before local MP3/FLAC decoding
+#   was added, so this has 10 MB to leave room for media codecs. Note that the
+#   flash size has to travel with it: a 10 MB partition does not fit inside
+#   espflash's default 8 MB, so every S3 flash task passes `--flash-size 16mb`
+#   (the size `espflash board-info` reads off this part; see `iot/flashing.md`).
 # * **`phy_init` is 4 KB at the ESP-IDF default offset.** This was left out first,
 #   on the reading that esp-radio's Xtensa build implements the driver's
 #   calibration-restore hook as `todo!()` and the driver would reach for it as soon
@@ -36,7 +35,7 @@
 # Name,Type,SubType,Offset,Size,Flags
 nvs,data,nvs,0x9000,0x6000,
 phy_init,data,phy,,0x1000,
-factory,app,factory,,6M,
+factory,app,factory,,10M,
 # The saved networks: two 4 KB slots, which is the whole region the store in
 # `core/src/drivers/credentials.rs` is built for. Last, because it is the only
 # partition the firmware writes and nothing above it depends on it.

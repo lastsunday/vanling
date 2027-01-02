@@ -67,6 +67,7 @@ pub(super) const fn text(msg: Msg) -> &'static str {
         Msg::PageNetwork => "网络",
         Msg::PageEnv => "环境",
         Msg::PageText => "文本",
+        Msg::PageVideo => "视频",
         Msg::PageWidgets => "组件",
         Msg::HoldBoot => "长按启动键",
         Msg::Setup => "配网",
@@ -410,5 +411,10 @@ pub(super) const fn text(msg: Msg) -> &'static str {
         Msg::FilesIo => "存储错误",
         Msg::FilesReadOnly => "只读",
         Msg::FilesUnsupported => "不支持",
+        Msg::VideoPause => "暂停",
+        Msg::VideoResume => "继续",
+        Msg::VideoPaused => "已暂停",
+        Msg::VideoLoading => "加载中",
+        Msg::VideoFailed => "播放失败",
     }
 }

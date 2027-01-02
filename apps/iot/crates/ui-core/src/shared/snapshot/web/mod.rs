@@ -11,9 +11,9 @@ use crate::web::json::{
 use crate::web::wire::{Bounded, Sink, push_i64, push_usize};
 
 use crate::shared::model::{
-    CertInfo, CivilTime, DeviceState, GlowScope, LightState, LogConfig, MAX_LIGHTS, MAX_RECORDINGS,
-    MAX_SENSOR_ENTRIES, PCF_CHANNELS, PcfConfig, SENSOR_ABSENT, SENSOR_PCF8591, SensorEntry,
-    SntpServer, SntpSync, SurfaceRole, UtcOffset,
+    CertInfo, CivilTime, DeviceState, FilePath, GlowScope, LightState, LogConfig, MAX_LIGHTS,
+    MAX_RECORDINGS, MAX_SENSOR_ENTRIES, PCF_CHANNELS, PcfConfig, SENSOR_ABSENT, SENSOR_PCF8591,
+    SensorEntry, SntpServer, SntpSync, SurfaceRole, UtcOffset,
 };
 use crate::shared::route::PageId;
 
@@ -41,6 +41,7 @@ pub const FIELD_RECORDINGS: u32 = 1 << 16;
 pub const FIELD_SERVER: u32 = 1 << 17;
 pub const FIELD_DISPLAY: u32 = 1 << 18;
 pub const FIELD_SENSORS: u32 = 1 << 19;
+pub const FIELD_LOCAL_MEDIA: u32 = 1 << 20;
 pub const FIELD_ALL: u32 = u32::MAX;
 
 /// A group's name as the page names it; `None` for a name this build has no group for.
@@ -66,6 +67,7 @@ pub fn field_mask(name: &str) -> Option<u32> {
         "server" => FIELD_SERVER,
         "display" => FIELD_DISPLAY,
         "sensors" => FIELD_SENSORS,
+        "local_media" => FIELD_LOCAL_MEDIA,
         _ => return None,
     })
 }
@@ -128,6 +130,16 @@ pub struct WebRecording {
     pub id: u8,
     pub ms: u32,
     pub bytes: u32,
+}
+
+/// The one local file the device is opening, reading or playing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct WebLocalMedia {
+    pub kind: u8,
+    pub phase: u8,
+    pub error: u8,
+    pub paused: bool,
+    pub path: FilePath,
 }
 
 /// The counters the system page shows.
@@ -220,6 +232,7 @@ pub struct WebState {
     pub level: u16,
     pub recordings: [WebRecording; MAX_RECORDINGS],
     pub recording_count: u8,
+    pub local_media: WebLocalMedia,
     /// `0` unsupported, `1` no hardware, `2` present but no valid reading, `3` valid.
     pub env_availability: u8,
     /// Present environment slots (BMP180, DHT12, PCF8591), never the RTC.
@@ -395,6 +408,13 @@ impl WebState {
                 recordings
             },
             recording_count: state.recording.items().len() as u8,
+            local_media: WebLocalMedia {
+                kind: state.local_media.kind.code(),
+                phase: state.local_media.phase.code(),
+                error: state.local_media.error.code(),
+                paused: state.local_media.paused,
+                path: state.local_media.path,
+            },
             env_availability: if !state.sensors.supported {
                 0
             } else if state.sensors.environment_valid() {
@@ -484,6 +504,7 @@ impl WebState {
             && (mask & FIELD_MOTION == 0 || self.write_motion(out, comma))
             && (mask & FIELD_LEVEL == 0 || push_number(out, comma, "level", i64::from(self.level)))
             && (mask & FIELD_RECORDINGS == 0 || self.write_recordings(out, comma))
+            && (mask & FIELD_LOCAL_MEDIA == 0 || self.write_local_media(out, comma))
             && (mask & FIELD_SENSORS == 0 || self.write_sensors(out, comma))
     }
 
@@ -726,6 +747,12 @@ impl WebState {
         {
             return false;
         }
+        if mask & FIELD_LOCAL_MEDIA != 0
+            && self.local_media != prev.local_media
+            && !self.write_local_media(out, comma)
+        {
+            return false;
+        }
         if mask & FIELD_SENSORS != 0
             && (self.env_availability != prev.env_availability
                 || self.env_sensor_count != prev.env_sensor_count
@@ -937,6 +964,21 @@ impl WebState {
                     })
             }
             && out.write(b"]")
+    }
+
+    fn write_local_media(&self, out: &mut impl Sink, comma: &mut bool) -> bool {
+        push_field(out, comma, "local_media")
+            && out.write(b"{")
+            && {
+                let mut inner = false;
+                push_number(out, &mut inner, "kind", i64::from(self.local_media.kind))
+                    && push_number(out, &mut inner, "phase", i64::from(self.local_media.phase))
+                    && push_number(out, &mut inner, "error", i64::from(self.local_media.error))
+                    && push_bool(out, &mut inner, "paused", self.local_media.paused)
+                    && push_field(out, &mut inner, "path")
+                    && push_string(out, self.local_media.path.as_bytes())
+            }
+            && out.write(b"}")
     }
 
     fn write_server(&self, out: &mut impl Sink, comma: &mut bool) -> bool {

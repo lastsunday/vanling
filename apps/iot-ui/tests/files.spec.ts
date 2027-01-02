@@ -11,6 +11,8 @@ import {
   FileClient,
   encodeVlrRecording,
   formatBytes,
+  isMusicName,
+  isVideoName,
   joinPath,
   parentPath,
   parseVlrPayload,
@@ -159,6 +161,81 @@ describe('file client', () => {
     expect(listing.next).toBe(50);
     expect(listing.space).toEqual({ total: 1000, free: 400 });
     client.dispose();
+  });
+
+  it('asks the device to open a text file and rejects a mismatched reply', async () => {
+    const session = new FakeFileSession();
+    session.handler = async (body) => ({
+      action: 'openText',
+      path: body.path,
+    });
+    const client = new FileClient(session.asSession());
+    await client.openText('notes/a.txt');
+    expect(session.requests[0]).toEqual({
+      action: 'openText',
+      path: 'notes/a.txt',
+    });
+    session.handler = async () => ({ action: 'list' });
+    await expect(client.openText('notes/a.txt')).rejects.toThrow(
+      'the device sent an invalid openText reply',
+    );
+    client.dispose();
+  });
+
+  it('asks the device to play and stop local music and rejects mismatched replies', async () => {
+    const session = new FakeFileSession();
+    session.handler = async (body) => ({
+      action: body.action,
+      ...(typeof body.path === 'string' ? { path: body.path } : {}),
+    });
+    const client = new FileClient(session.asSession());
+    await client.playMedia('music/track.opus');
+    await client.stopMedia();
+    expect(session.requests[0]).toEqual({
+      action: 'playMedia',
+      path: 'music/track.opus',
+    });
+    expect(session.requests[1]).toEqual({ action: 'stopMedia' });
+    session.handler = async () => ({ action: 'list' });
+    await expect(client.playMedia('music/track.opus')).rejects.toThrow(
+      'the device sent an invalid playMedia reply',
+    );
+    await expect(client.stopMedia()).rejects.toThrow(
+      'the device sent an invalid stopMedia reply',
+    );
+    client.dispose();
+  });
+
+  it('asks the device to pause and resume local video and rejects mismatched replies', async () => {
+    const session = new FakeFileSession();
+    session.handler = async (body) => ({ action: body.action });
+    const client = new FileClient(session.asSession());
+    await client.pauseMedia();
+    await client.resumeMedia();
+    expect(session.requests).toEqual([
+      { action: 'pauseMedia' },
+      { action: 'resumeMedia' },
+    ]);
+    session.handler = async () => ({ action: 'list' });
+    await expect(client.pauseMedia()).rejects.toThrow(
+      'the device sent an invalid pauseMedia reply',
+    );
+    await expect(client.resumeMedia()).rejects.toThrow(
+      'the device sent an invalid resumeMedia reply',
+    );
+    client.dispose();
+  });
+
+  it('classifies only device-supported music and video extensions', () => {
+    for (const name of ['a.opus', 'a.OGG', 'a.wav', 'a.Mp3', 'a.flac']) {
+      expect(isMusicName(name), name).toBe(true);
+    }
+    for (const name of ['clips/a.mjpg', 'a.MJPEG']) {
+      expect(isVideoName(name), name).toBe(true);
+    }
+    for (const name of ['a.mp4', 'a.avi', '.mjpg', 'a.jpg']) {
+      expect(isVideoName(name), name).toBe(false);
+    }
   });
 
   it('windows uploads to four chunks and completes on the device event', async () => {

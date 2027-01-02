@@ -308,6 +308,7 @@ fn page_moved(prev: &FrameSnapshot, next: &FrameSnapshot) -> bool {
         || prev.backlight != next.backlight
         || prev.lights != next.lights
         || prev.surface_roles != next.surface_roles
+        || prev.local_media != next.local_media
         || !prev.pages.draws_eq(next.page, &next.pages)
 }
 

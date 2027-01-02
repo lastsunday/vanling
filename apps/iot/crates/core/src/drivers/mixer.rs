@@ -228,6 +228,8 @@ struct StreamChannel {
     seen_flush: u32,
     level: i32,
     gain: Gain,
+    /// Samples that must be queued before this channel starts consuming; zero starts at once.
+    start_pending: u32,
     scratch: [i16; CHANNEL_SCRATCH],
 }
 
@@ -250,6 +252,7 @@ impl StreamChannel {
             seen_flush: 0,
             level: UNITY,
             gain: Gain::SILENT,
+            start_pending: 0,
             scratch: [0; CHANNEL_SCRATCH],
         }
     }
@@ -344,10 +347,23 @@ impl StreamChannel {
             if self.phase == 0 {
                 if self.at == self.len {
                     self.at = 0;
-                    self.len = ring.take(&mut self.scratch, &mut self.last);
+                    // A buffered stream waits for its prefill target before consuming; the
+                    // gate is checked against unread samples so a short file can clear it.
+                    if !self.flowing
+                        && self.start_pending > 0
+                        && ring.behind(self.last) < self.start_pending as usize
+                    {
+                        self.len = 0;
+                    } else {
+                        if self.start_pending > 0 && !self.flowing {
+                            self.start_pending = 0;
+                        }
+                        self.len = ring.take(&mut self.scratch, &mut self.last);
+                    }
                 }
                 if self.at < self.len {
                     if !self.flowing {
+                        self.start_pending = 0;
                         self.flowing = true;
                         self.silent = 0;
                         self.gain.start(self.level, self.ramp);
@@ -603,6 +619,21 @@ impl Mixer {
         let state = unsafe { &mut *self.state_ptr() };
         if let Some(slot) = state.sources.get_mut(index) {
             *slot = None;
+        }
+    }
+
+    /// Requires at least `samples` unread input before a channel starts playing; zero clears
+    /// the gate, including for a file shorter than its prefill target.
+    pub fn set_start_pending(&self, handle: MixHandle, samples: usize) {
+        // SAFETY: the output lock serializes every access.
+        let state = unsafe { &mut *self.state_ptr() };
+        if let Some(channel) = state.channels.get_mut(handle.slot)
+            && !channel.stopping
+            && channel
+                .ring
+                .is_some_and(|ring| core::ptr::eq(ring, handle.ring))
+        {
+            channel.start_pending = samples.min(STREAM_RING_SAMPLES) as u32;
         }
     }
 
@@ -920,6 +951,52 @@ mod tests {
         mixer.fill(&mut out);
         assert_eq!(mixer.underruns(), 0);
         assert_eq!(mixer.underrun_samples(), 0);
+    }
+
+    #[test]
+    fn a_stream_waits_for_its_start_threshold_and_a_short_file_can_clear_it() {
+        let mixer = Mixer::with_limits(NO_RAMP);
+        let handle = mixer.open().expect("a channel");
+        mixer.set_start_pending(handle, 4);
+        assert!(handle.push(&[1_000, 2_000]));
+        let mut out = [9i16; 8];
+        assert_eq!(
+            mixer.fill(&mut out),
+            8,
+            "a gated channel keeps the bus active"
+        );
+        assert!(
+            out.iter().all(|&sample| sample == 0),
+            "nothing played before prefill"
+        );
+        assert_eq!(handle.pending(), 2, "the gate consumed nothing");
+        assert_eq!(
+            mixer.underruns(),
+            0,
+            "waiting for prefill is not an underrun"
+        );
+
+        assert!(handle.push(&[3_000, 4_000]));
+        let mut out = [0i16; 8];
+        mixer.fill(&mut out);
+        assert!(out.iter().any(|&sample| sample != 0), "the prefill played");
+        assert!(handle.pending() < 4, "the gate opened and consumed samples");
+
+        let short = Mixer::with_limits(NO_RAMP);
+        let handle = short.open().expect("a channel");
+        short.set_start_pending(handle, 4);
+        assert!(handle.push(&[5_000, 6_000]));
+        let mut out = [9i16; 8];
+        short.fill(&mut out);
+        assert!(out.iter().all(|&sample| sample == 0));
+        short.set_start_pending(handle, 0);
+        let mut out = [0i16; 8];
+        short.fill(&mut out);
+        assert!(
+            out.iter().any(|&sample| sample != 0),
+            "clearing the gate plays a short file"
+        );
+        assert_eq!(short.underruns(), 0);
     }
 
     #[test]

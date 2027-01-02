@@ -149,6 +149,28 @@ export const recordingSchema = z.object({
   bytes: z.number(),
 });
 
+export const LOCAL_MEDIA_PHASES = ['idle', 'loading', 'active', 'failed'] as const;
+export const LOCAL_MEDIA_ERRORS = [
+  'none',
+  'unavailable',
+  'notFound',
+  'unsupported',
+  'tooLarge',
+  'decode',
+  'io',
+  'busy',
+  'noOutput',
+  'invalidText',
+] as const;
+
+export const localMediaSchema = z.object({
+  kind: z._default(z.number(), 0),
+  phase: z._default(z.number(), 0),
+  error: z._default(z.number(), 0),
+  path: z._default(z.string(), ''),
+  paused: z._default(z.boolean(), false),
+});
+
 export const envSensorSchema = z.object({
   kind: z.number(),
   address: z.number(),
@@ -178,6 +200,13 @@ export const stateSchema = z.object({
   motion: motionSchema,
   level: z.number(),
   recordings: z._default(z.array(recordingSchema), () => []),
+  local_media: z._default(localMediaSchema, () => ({
+    kind: 0,
+    phase: 0,
+    error: 0,
+    path: '',
+    paused: false,
+  })),
   // Older firmware did not publish the server group; hide the server card rather than guess.
   server: z.optional(serverStateSchema),
   env_availability: z._default(z.number(), () => 0),
@@ -223,6 +252,7 @@ export type Recording = z.infer<typeof recordingSchema>;
 export type EnvSensor = z.infer<typeof envSensorSchema>;
 export type ServerState = z.infer<typeof serverStateSchema>;
 export type DisplayState = z.infer<typeof displaySchema>;
+export type LocalMedia = z.infer<typeof localMediaSchema>;
 
 export const PROMPT_TONES = ['tap', 'notice', 'warn', 'error', 'rise'] as const;
 export type PromptTone = (typeof PROMPT_TONES)[number];

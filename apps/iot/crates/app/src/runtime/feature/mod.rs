@@ -4,6 +4,7 @@
 
 pub mod files;
 pub mod input;
+pub mod media;
 #[cfg(feature = "wifi")]
 pub mod network;
 pub(crate) mod playback;

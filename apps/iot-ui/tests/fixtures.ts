@@ -67,6 +67,7 @@ export const state: DeviceState = {
   motion: { accel: [0, 0, 1_000], gyro: [0, 0, 0], tilt: [10, -20, 30], valid: true },
   level: 0,
   recordings: [],
+  local_media: { kind: 0, phase: 0, error: 0, path: '', paused: false },
   server: {
     serving: true,
     resumeIn: 0,

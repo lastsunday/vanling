@@ -8,7 +8,8 @@ use crate::runtime::feature::files::FilesHub;
 use crate::runtime::system::System;
 use crate::services::files::{FilesFailure, FilesPageListing, FilesRow};
 use crate::shared::model::{
-    Command, FILE_NAME_BYTES, FILE_ROWS, FileCommand, FileError, FilePath, recording_id_at,
+    Command, FILE_NAME_BYTES, FILE_ROWS, FileCommand, FileError, FilePath, media_kind_for_name,
+    recording_id_at,
 };
 use crate::state::DeviceManager;
 
@@ -91,7 +92,9 @@ fn list_page(
         row.set_name(&entry.name);
         row.is_dir = entry.is_dir;
         row.size = entry.size;
-        row.playable = !entry.is_dir && recording_id_at(path.as_str(), &entry.name).is_some();
+        row.playable = !entry.is_dir
+            && (recording_id_at(path.as_str(), &entry.name).is_some()
+                || media_kind_for_name(&entry.name) != crate::shared::model::LocalMediaKind::None);
     }
     let (has_space, space_total, space_free) = match listed.space {
         Some(space) if space.free_bytes.is_some() => {
@@ -269,6 +272,31 @@ mod tests {
         deliver(&mut system, command);
         system.tick(&mut manager, 0);
         assert_eq!(view(&manager).rows[0].name(), b"f3.txt");
+    }
+
+    #[test]
+    fn listing_marks_known_media_files_playable_and_leaves_other_files_plain() {
+        let storage = new_storage(1024 * 1024);
+        let mut seed = storage;
+        for name in ["a.mp3", "b.TXT", "c.mjpeg", "d.bin", "e.vlr"] {
+            seed.write(name, 0, b"x").unwrap();
+        }
+        let hub = files_hub(storage);
+        let mut manager = files_manager(true);
+        let mut system = FilesSystem::new(hub);
+        system.tick(&mut manager, 0);
+        let listed = view(&manager);
+        assert_eq!(listed.row_count, 3);
+        assert!(listed.rows[0].playable, "a.mp3");
+        assert!(listed.rows[1].playable, "b.TXT");
+        assert!(listed.rows[2].playable, "c.mjpeg");
+        let command = manager.apply_business(BusinessIntent::Files(FileIntent::NextPage));
+        deliver(&mut system, command);
+        system.tick(&mut manager, 0);
+        let listed = view(&manager);
+        assert_eq!(listed.row_count, 2);
+        assert!(!listed.rows[0].playable, "d.bin");
+        assert!(!listed.rows[1].playable, "e.vlr");
     }
 
     #[test]

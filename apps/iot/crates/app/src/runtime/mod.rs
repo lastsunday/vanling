@@ -9,7 +9,7 @@ pub mod workers;
 use crate::runtime::feature::input::IntentBus;
 use crate::runtime::feature::remote::RemoteHub;
 use crate::runtime::workers::sensors::SensorClock;
-use crate::runtime::workers::{CaptureWindow, FeedWake, MediaWake, Network, Playback, Web};
+use crate::runtime::workers::{CaptureWindow, FeedWake, Media, MediaWake, Network, Playback, Web};
 use iot_core::boot::Readiness;
 
 /// Built once by the entry and passed down: held in its own `static`, never reached through a
@@ -23,6 +23,8 @@ pub struct Runtime {
     pub network: Network,
     /// The speaker's commands and its feeder's wake.
     pub playback: Playback,
+    /// Local file reading and playback commands for the media worker.
+    pub media: Media,
     /// The state the browser reads, published by the coordinator.
     pub web: Web,
     pub feed_wake: FeedWake,
@@ -43,6 +45,7 @@ impl Runtime {
             capture: CaptureWindow::new(),
             network: Network::new(),
             playback: Playback::new(),
+            media: Media::new(),
             web: Web::new(),
             feed_wake: FeedWake::new(),
             media_wake: MediaWake::new(),

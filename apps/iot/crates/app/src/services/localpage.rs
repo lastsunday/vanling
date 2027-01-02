@@ -8,6 +8,7 @@ use crate::shared::snapshot::{FrameSnapshot, PageSnapshot};
 use crate::shared::surface::Panel;
 #[cfg(all(test, feature = "localpage"))]
 use crate::shared::surface::{finish, headless};
+use crate::shared::text::TextPageData;
 use crate::shared::ui::interaction::pointer::{Picture, Pointers};
 use crate::shared::ui::interaction::target::Target;
 use iot_core::drivers::input::{ButtonEvent, InputEvent};
@@ -53,6 +54,8 @@ pub mod scroll;
 pub mod splash;
 #[path = "text/mod.rs"]
 pub mod text;
+#[path = "video/mod.rs"]
+pub mod video;
 #[path = "widgets/mod.rs"]
 pub mod widgets;
 
@@ -86,6 +89,7 @@ use self::records::RecordsPage;
 use self::scroll::ScrollDemoPage;
 use self::splash::SplashPage;
 use self::text::TextPage;
+use self::video::VideoPage;
 use self::widgets::WidgetsPage;
 
 /// Test-only: what the painter would hand the next input.
@@ -132,6 +136,7 @@ pub fn descriptor(page: PageId) -> PageDescriptor {
         PageId::Scroll => ScrollDemoPage::descriptor(),
         PageId::Lighting => LightingPage::descriptor(),
         PageId::Rgb => RgbPage::descriptor(),
+        PageId::Video => VideoPage::descriptor(),
         PageId::Files => FilesService::descriptor(),
         PageId::Http => HttpPage::descriptor(),
         PageId::Server => ServerPage::descriptor(),
@@ -159,6 +164,7 @@ pub(super) struct Pages {
     env: EnvPage,
     clock: ClockPage,
     text: TextPage,
+    video: VideoPage,
     widgets: WidgetsPage,
     advanced: AdvancedPage,
     feedback: FeedbackPage,
@@ -244,6 +250,7 @@ impl Services {
             PageId::Scroll => &self.pages.scroll_demo,
             PageId::Lighting => &self.pages.lighting,
             PageId::Rgb => &self.pages.rgb,
+            PageId::Video => &self.pages.video,
             PageId::Files => &self.files,
             PageId::Http => &self.pages.http,
             PageId::Server => &self.pages.server,
@@ -277,6 +284,7 @@ impl Services {
             PageId::Scroll => &mut self.pages.scroll_demo,
             PageId::Lighting => &mut self.pages.lighting,
             PageId::Rgb => &mut self.pages.rgb,
+            PageId::Video => &mut self.pages.video,
             PageId::Files => &mut self.files,
             PageId::Http => &mut self.pages.http,
             PageId::Server => &mut self.pages.server,
@@ -312,6 +320,18 @@ impl Services {
         if layout.page() == page.code() {
             self.get_mut(page).remeasure(layout);
         }
+    }
+
+    pub(crate) fn text_load(&mut self, data: &TextPageData) {
+        self.pages.text.load_document(data);
+    }
+
+    pub(crate) fn text_clear(&mut self) {
+        self.pages.text.clear_document();
+    }
+
+    pub(crate) fn text_next_requested(&mut self) -> bool {
+        self.pages.text.take_next_request()
     }
 }
 

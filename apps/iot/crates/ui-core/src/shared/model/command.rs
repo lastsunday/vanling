@@ -3,7 +3,7 @@
 
 use core::any::TypeId;
 
-use super::{FilePath, RecordingCommand};
+use super::{FilePath, LocalMediaKind, RecordingCommand};
 use crate::drivers::network::NetworkCommand;
 
 /// A device-level action the system boundary takes to the board's control surface.
@@ -22,6 +22,21 @@ pub enum FileCommand {
     Rename { from: FilePath, to: FilePath },
 }
 
+/// Local media work the coordinator hands to the media worker.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum MediaCommand {
+    Open {
+        kind: LocalMediaKind,
+        path: FilePath,
+        generation: u16,
+    },
+    /// The reader reached the bottom of the current text page and asks for the next one.
+    TextNext,
+    Pause,
+    Resume,
+    Stop,
+}
+
 /// The outbound half of an applied intent: everything the model cannot do itself. HTTP is not
 /// here: its requests follow from the rows a run still wants, so the coordinator derives them.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -34,6 +49,8 @@ pub enum Command {
     System(SystemCommand),
     /// The file store has work waiting for the coordinator's tick.
     Files(FileCommand),
+    /// Local media playback or reading has work for the media worker.
+    Media(MediaCommand),
 }
 
 impl Command {
@@ -45,6 +62,7 @@ impl Command {
             Self::Recording(_) => TypeId::of::<RecordingCommand>(),
             Self::System(_) => TypeId::of::<SystemCommand>(),
             Self::Files(_) => TypeId::of::<FileCommand>(),
+            Self::Media(_) => TypeId::of::<MediaCommand>(),
         }
     }
 }
@@ -74,6 +92,10 @@ mod tests {
             })
             .type_id(),
             TypeId::of::<FileCommand>()
+        );
+        assert_eq!(
+            Command::Media(MediaCommand::Stop).type_id(),
+            TypeId::of::<MediaCommand>()
         );
     }
 }

@@ -23,7 +23,9 @@ use crate::render::RemoteSink;
 use crate::render::engine::ColorOutput;
 use crate::render::{Appearance, Drive, Renderer, Topic};
 use crate::services::descriptor;
-use crate::shared::model::{DisplayOutputs, DisplayState, GlassBreath, GlowPattern};
+use crate::shared::model::{
+    DisplayOutputs, DisplayState, GlassBreath, GlowPattern, LocalMediaKind,
+};
 use crate::shared::route::PageId;
 use crate::shared::snapshot::FrameSnapshot;
 use crate::shared::ui::foundation::theme::Theme;
@@ -126,6 +128,8 @@ pub struct ScreenRenderer {
     remote_only: bool,
     /// The browser picture generation last drawn, so each frame paints once.
     remote_shown: Option<u32>,
+    /// The local-video generation last drawn, so each decoded frame paints once.
+    video_shown: u32,
     /// Whether a remote consumer held demand on the previous pass, so arriving demand owes one
     /// raster on a page that has not changed.
     remote_active: bool,
@@ -135,6 +139,9 @@ pub struct ScreenRenderer {
     /// Test seam: the browser picture generation, instead of the process-global frame.
     #[cfg(test)]
     remote_generation: u32,
+    /// Test seam: the local-video frame generation, instead of the process-global slot.
+    #[cfg(test)]
+    video_generation: u32,
     /// Test seam: whether a capture consumer wants this screen, instead of the process-global
     /// mirror demand.
     #[cfg(test)]
@@ -188,10 +195,13 @@ impl ScreenRenderer {
             remote_only: false,
             remote_shown: None,
             remote_active: false,
+            video_shown: 0,
             #[cfg(test)]
             wanted: None,
             #[cfg(test)]
             remote_generation: 0,
+            #[cfg(test)]
+            video_generation: 0,
             #[cfg(test)]
             capture_demand: false,
         }
@@ -347,6 +357,9 @@ impl ScreenRenderer {
             self.shown = Some(Rc::clone(snapshot));
             self.flush_snapshot = Some(Rc::clone(snapshot));
             self.last_repaint_ms = now_ms;
+            if snapshot.page == PageId::Video {
+                self.video_shown = self.current_video_generation();
+            }
         }
     }
 
@@ -380,6 +393,7 @@ impl ScreenRenderer {
         if !due {
             return false;
         }
+        let video_generation = self.current_video_generation();
         let painted = match self.target_kind(outputs) {
             Some(TargetKind::Panel) => {
                 let Some(surface) = self.surface.as_deref_mut() else {
@@ -402,6 +416,9 @@ impl ScreenRenderer {
         self.shown = Some(Rc::clone(latest));
         self.flush_snapshot = Some(Rc::clone(latest));
         self.last_repaint_ms = now_ms;
+        if latest.page == PageId::Video {
+            self.video_shown = video_generation;
+        }
         true
     }
 
@@ -456,6 +473,41 @@ impl ScreenRenderer {
         {
             media::remote().map(|frame| frame.generation()).unwrap_or(0)
         }
+    }
+
+    fn current_video_generation(&self) -> u32 {
+        #[cfg(test)]
+        {
+            self.video_generation
+        }
+        #[cfg(not(test))]
+        {
+            media::video_generation()
+        }
+    }
+
+    /// The local video page is showing its own decoded frames.
+    fn is_video_page(&self) -> bool {
+        self.last_snapshot.as_ref().is_some_and(|snapshot| {
+            snapshot.page == PageId::Video
+                && snapshot.local_media.kind == LocalMediaKind::Video
+                && snapshot.local_media.is_busy()
+        })
+    }
+
+    /// A video page with a running decoder owes repeated renders as frames arrive.
+    fn video_running(&self) -> bool {
+        self.is_video_page()
+            && self
+                .last_snapshot
+                .as_ref()
+                .is_some_and(|snapshot| !snapshot.local_media.paused)
+    }
+
+    /// Test seam: makes the local-video slot report `generation` without publishing a frame.
+    #[cfg(test)]
+    fn set_video_generation(&mut self, generation: u32) {
+        self.video_generation = generation;
     }
 
     /// Test seam: makes the lane read as `bits` without touching the process-global state.
@@ -557,16 +609,18 @@ impl ScreenRenderer {
             self.color.forget_color();
             self.present(now_ms, outputs);
         }
+        let video_new = self.is_video_page() && self.current_video_generation() != self.video_shown;
         if !live && !self.is_camera_page() {
             self.paint_due(
                 now_ms,
-                changes.page || changes.theme || woke || remote_entered,
+                changes.page || changes.theme || woke || remote_entered || video_new,
                 outputs,
                 true,
             );
         }
         if self.is_camera_page()
             || (live && self.surface.is_some())
+            || self.video_running()
             || self
                 .last_snapshot
                 .as_ref()
@@ -833,6 +887,7 @@ impl Renderer for ScreenRenderer {
             return Drive::Idle;
         }
         let initial_remote = remote_entered && !snapshot_requested;
+        let video_new = self.is_video_page() && self.current_video_generation() != self.video_shown;
         let mut painted = false;
         if released {
             self.present(now_ms, outputs);
@@ -845,7 +900,7 @@ impl Renderer for ScreenRenderer {
         let count_frame = !same_frame_opt(self.shown.as_ref(), self.last_snapshot.as_ref());
         painted |= self.paint_due(
             now_ms,
-            snapshot_requested || initial_remote,
+            snapshot_requested || initial_remote || video_new,
             outputs,
             count_frame,
         );
@@ -862,7 +917,8 @@ impl Renderer for ScreenRenderer {
         } else if self.color.retrying() {
             self.present(now_ms, outputs);
         }
-        if self.owed(outputs)
+        if self.video_running()
+            || self.owed(outputs)
             || self
                 .last_snapshot
                 .as_ref()

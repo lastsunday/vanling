@@ -11,6 +11,7 @@ pub mod drivers;
 pub use iot_ui_core::geometry;
 pub use iot_ui_core::horizon;
 pub use iot_ui_core::light;
+pub mod media;
 pub use iot_ui_core::provision;
 pub mod remote;
 pub mod safe;

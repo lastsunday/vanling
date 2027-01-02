@@ -26,9 +26,10 @@ use crate::shared::intent::{Confirm, Layer};
 use crate::shared::model::{
     Answer, Backed, Backlight, ButtonMark, CertificateState, Clipboard, ClockWrite, DeviceFacts,
     DiagnosticsState, Entry, EntryPending, EntryShift, FetchReport, GlassBreath, Glow, GlowPattern,
-    GlowScope, Health, HttpBits, HttpPhase, HttpState, InputMark, LinkMark, LogConfig,
-    MAX_RECORDINGS, MonthDay, NetworkView, PCF_CONFIG_BYTES, PcfConfig, RecordingSummary,
-    RemoteMark, ScrollBarMode, ServerState, SetupWait, TimeOfDay, TouchMark, UtcOffset,
+    GlowScope, Health, HttpBits, HttpPhase, HttpState, InputMark, LinkMark, LocalMediaError,
+    LocalMediaKind, LocalMediaPhase, LocalMediaState, LogConfig, MAX_RECORDINGS, MonthDay,
+    NetworkView, PCF_CONFIG_BYTES, PcfConfig, RecordingSummary, RemoteMark, ScrollBarMode,
+    ServerState, SetupWait, TimeOfDay, TouchMark, UtcOffset,
 };
 use crate::shared::route::PageId;
 use crate::shared::ui::foundation::selection::{Selection, Side};
@@ -55,9 +56,9 @@ use super::{
 pub use super::FrameOverrides;
 
 pub const FRAME_MAGIC: [u8; 4] = *b"VSF1";
-pub const FRAME_VERSION: u8 = 15;
+pub const FRAME_VERSION: u8 = 17;
 pub const DELTA_MAGIC: [u8; 4] = *b"VSD1";
-pub const DELTA_VERSION: u8 = 15;
+pub const DELTA_VERSION: u8 = 17;
 pub const MAX_DECODED_BYTES: usize = 256 * 1024;
 
 /// Interning arena for the static strings and byte slices a decoded snapshot carries. The
@@ -1293,6 +1294,32 @@ fn decode_recording(d: &mut Dec<'_, '_>) -> Option<RecordingSnapshot> {
     })
 }
 
+fn encode_local_media(e: &mut Enc, media: &LocalMediaState) {
+    e.u8(media.kind.code());
+    e.u8(media.phase.code());
+    e.bytes(media.path.as_bytes());
+    e.u8(media.error.code());
+    e.u16(media.generation);
+    e.bool(media.paused);
+}
+
+fn decode_local_media(d: &mut Dec<'_, '_>) -> Option<LocalMediaState> {
+    let kind = LocalMediaKind::from_code(d.u8()?)?;
+    let phase = LocalMediaPhase::from_code(d.u8()?)?;
+    let path = FilePath::from_bytes(d.bytes()?)?;
+    let error = LocalMediaError::from_code(d.u8()?)?;
+    let generation = d.u16()?;
+    let paused = d.bool()?;
+    Some(LocalMediaState {
+        kind,
+        phase,
+        path,
+        error,
+        generation,
+        paused,
+    })
+}
+
 fn encode_audio(e: &mut Enc, audio: &FrameAudioSnapshot) {
     encode_audio_phase(e, audio.phase);
     encode_envelope(e, &audio.envelope);
@@ -1990,6 +2017,12 @@ fn encode_text_snapshot(e: &mut Enc, text: &TextSnapshot) {
         encode_selection(e, selection)
     });
     e.u8(text.active);
+    e.bool(text.file);
+    e.u16(text.page);
+    e.bool(text.more);
+    e.bool(text.limited);
+    let window_len = usize::from(text.window_len).min(text.window.len());
+    e.bytes(&text.window[..window_len]);
 }
 fn decode_text_snapshot(d: &mut Dec<'_, '_>) -> Option<TextSnapshot> {
     let mut lines = [TextLine::default(); super::TEXT_LINES];
@@ -2008,14 +2041,34 @@ fn decode_text_snapshot(d: &mut Dec<'_, '_>) -> Option<TextSnapshot> {
     for slot in &mut rows {
         *slot = d.u16()?;
     }
+    let missing = d.u16()?;
+    let ascii = d.bool()?;
+    let selection = read_opt(d, decode_selection)?;
+    let active = d.u8()?;
+    let file = d.bool()?;
+    let page = d.u16()?;
+    let more = d.bool()?;
+    let limited = d.bool()?;
+    let bytes = d.bytes()?;
+    if bytes.len() > crate::shared::text::TEXT_WINDOW_BYTES {
+        return None;
+    }
+    let mut window = [0u8; crate::shared::text::TEXT_WINDOW_BYTES];
+    window[..bytes.len()].copy_from_slice(bytes);
     Some(TextSnapshot {
         lines,
         line_count,
         rows,
-        missing: d.u16()?,
-        ascii: d.bool()?,
-        selection: read_opt(d, decode_selection)?,
-        active: d.u8()?,
+        missing,
+        ascii,
+        selection,
+        active,
+        window,
+        window_len: bytes.len() as u16,
+        file,
+        page,
+        more,
+        limited,
     })
 }
 
@@ -2795,6 +2848,7 @@ fn encode_frame_with(e: &mut Enc, s: &FrameSnapshot, overrides: &FrameOverrides)
     e.u32(s.actions);
     e.u32(s.dropped_intents);
     encode_recording(e, &s.recording);
+    encode_local_media(e, &s.local_media);
     encode_pages(e, &s.pages);
     encode_camera(e, &camera);
     opt(e, s.motion.as_ref(), |e, sample| {
@@ -2933,6 +2987,7 @@ fn decode_frame_body(d: &mut Dec<'_, '_>) -> Option<FrameSnapshot> {
     let actions = d.u32()?;
     let dropped_intents = d.u32()?;
     let recording = decode_recording(d)?;
+    let local_media = decode_local_media(d)?;
     let pages = decode_pages(d)?;
     let camera = decode_camera(d)?;
     let motion_sample = read_opt(d, decode_motion_sample)?;
@@ -2997,6 +3052,7 @@ fn decode_frame_body(d: &mut Dec<'_, '_>) -> Option<FrameSnapshot> {
         actions,
         dropped_intents,
         recording,
+        local_media,
         pages,
         camera,
         motion: motion_sample,
@@ -3333,6 +3389,14 @@ mod tests {
         snapshot.status.attitude = Some([1, 2, 3]);
         snapshot.audio.health = Health::Down("mic bus");
         snapshot.audio.envelope.clipped = true;
+        snapshot.local_media = LocalMediaState {
+            kind: LocalMediaKind::Music,
+            phase: LocalMediaPhase::Failed,
+            path: FilePath::parse("music/song.flac").expect("fixture path"),
+            error: LocalMediaError::Decode,
+            generation: 7,
+            paused: false,
+        };
         snapshot.playback.sound = Sound::Sweep;
         snapshot.motion = Some(MotionSample {
             raw_accel: [1, 2, 3],
@@ -3386,6 +3450,43 @@ mod tests {
         let mut arena = SnapshotArena::default();
         let decoded = decode_frame(&bytes, &mut arena).expect("decodes");
         assert_eq!(decoded, snapshot);
+    }
+
+    #[test]
+    fn a_file_text_window_round_trips_its_bytes_and_page_metadata() {
+        let mut snapshot = FrameSnapshot::default();
+        let mut text = TextSnapshot {
+            line_count: 2,
+            missing: 3,
+            ascii: true,
+            file: true,
+            page: 4,
+            more: true,
+            limited: true,
+            window_len: 9,
+            ..TextSnapshot::default()
+        };
+        text.window[..9].copy_from_slice(b"abc\ndef\n\xC3");
+        text.lines[0] = TextLine {
+            start: 0,
+            end: 3,
+            width: 18,
+        };
+        text.lines[1] = TextLine {
+            start: 4,
+            end: 9,
+            width: 20,
+        };
+        snapshot.pages.text = text;
+        let bytes = encode_frame(&snapshot);
+        let mut arena = SnapshotArena::default();
+        let decoded = decode_frame(&bytes, &mut arena).expect("decodes");
+        assert_eq!(decoded, snapshot);
+        assert_eq!(
+            &decoded.pages.text.window[..9],
+            b"abc\ndef\n\xC3",
+            "the file window travels with its snapshot"
+        );
     }
 
     #[test]

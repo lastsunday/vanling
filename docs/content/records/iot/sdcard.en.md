@@ -5,8 +5,8 @@ weight = 75
 sort_by = "weight"
 
 [extra]
-source_file_hash = "cc67fbbbf270f6df991e6689fe63a019c0b1a45b"
-translated_at = "2027-01-01T09:45:42Z"
+source_file_hash = "8cf3906aa33181ebcc636cfc5ba8812d58711d94"
+translated_at = "2027-01-02T08:49:19Z"
 +++
 
 <!-- doc-audience: ai -->
@@ -116,6 +116,10 @@ These readings are not a single-variable comparison against the phase 1 FAT32 fi
 - Space: capacity is scanned on demand by `space` and then cached; mkdir/rename/delete/completed upload invalidate the cache, and listing reuses it.
 
 Host `iot-app` tests cover file formatting, list filtering/sorting/pagination, upload/overwrite/failure cleanup, active-recording protection, recursive delete and escape rejection, cross-path rename, offset download reads, the single-upload limit, cached space and zero-byte uploads (`moon run iot:test-nopage`: 242 passed). The `ws.rs` file event/body unit tests sit behind the same `wifi` gate as the existing speaker/pause tests; `moon run iot:check-s3`, `check-c6`, `check-host` and `check-features` all pass.
+
+`[test, 2027-01-01]` Device Files row taps now close over local media: directories and `recordings/*.vlr` keep their enter/recording actions, `.txt` (read), `.opus/.ogg/.wav/.mp3/.flac` (play/stop music) and `.mjpg/.mjpeg` (video) dispatch through `MediaIntent` with case-insensitive extensions, unknown extensions do nothing, and tapping the same music again stops it. Each `FilesSnapshot` row's `playing` merges recording and current local-media path highlighting, surviving a return to Files; the path being read/played and its parent directories answer `FileError::Busy` from the service while `MediaEngine` protects the file through `FilesHub::protect_writer` on open and releases on close/failure. Host tests cover extension/case/unknown dispatch, row highlighting, delete/rename refusal, empty directories and no-files (C6) paths.
+
+`[test/measurement, 2027-01-02]` Card-read concurrency and protection (stages 4/5): `SharedStorage` serialises every storage call behind one spin lock shared by list/upload/download/delete/rename, recording append, system-log flush and local-media read sessions; no call holds it across the audio feed interrupt. A local text/music/video session reads one 4 KiB chunk per step only in the media worker (text at most 8×64 B per step), so card reads never enter the render frame or feed loop. On open, local media protects its current path (and parent/child paths) through `protect_writer`, refusing delete/rename; when recording/recording playback owns the card or browser picture demand arrives, the coordinator stops the local session first. Measured serial reads on hardware: the four music fixtures (893,757 B / 2,424,724 µs) about 368.6 KB/s and video reads 29–43 ms/frame; while playing, delete/rename/parent returned `busy`. All of these are serial measurements with local media owning the bus; lock wait or throughput with concurrent upload/recording and local reads was not measured.
 
 `[test, 2026-12-31]` iot-ui adds `FileClient` (`src/files.ts`) and `src/fileProtocol.ts` (protocol types, framing and event parsing), fed through `DeviceConnection.requestFiles`/`files` events; under multi-tab `DeviceSession` the leader talks directly and followers relay requests/events/abort over `BroadcastChannel`. `FilesPanel` provides list/grid switching, breadcrumbs and up, multi-select (hover checkbox, Ctrl/Cmd click, Shift range, mobile long-press), batch bar and mobile bottom bar, drag/drop/paste/file-picker upload with per-file progress/cancel/retry and a collapsible panel, context/long-press/`⋯` menu, inline F2 rename, delete confirmation, image/text/audio preview (audio reuses the existing Opus decoder), metadata/capacity warning/empty state/skeletons/error retry, optimistic updates with rollback, and arrow keys, Enter, Space, F2, Delete, Esc, Ctrl/Cmd+A, Shift+F10 plus reduced motion. Chinese and English copy is complete and there is no `console.log`. `moon run iot-ui:typecheck` passes; `npx vitest run` passes 58 files / 563 tests (including 9 new tests in `tests/files.spec.ts` plus connection/session/manifest/section tests).
 

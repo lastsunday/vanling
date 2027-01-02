@@ -6,12 +6,16 @@ use core::any::Any;
 
 use crate::services::camera::CameraPage;
 use crate::services::descriptor;
+use crate::shared::route::PageId;
 use crate::shared::snapshot::{FrameSnapshot, ScrollShift, StatusSnapshot};
 use crate::shared::surface::{
     Panel, PreparedView, footer_changed, footer_damage_for, footer_mask_for, prepare_view,
 };
 use crate::shared::ui::foundation::theme::Theme;
 use iot_core::drivers::camera::CameraSnapshot;
+use iot_core::drivers::media::{
+    self, LOCAL_VIDEO_HEIGHT, LOCAL_VIDEO_WIDTH, VideoPin, scale_rgb565_into_band,
+};
 use iot_core::drivers::surface::{
     DamageRect, FrameDamage, ScreenContext, ScreenFrameInfo, ScreenPainter, ScreenTarget,
 };
@@ -84,6 +88,11 @@ pub struct AppPainter {
     /// The last planned declaration, kept across frames so its allocation and geometry can be
     /// reused when the next declaration matches it.
     prepared: Option<PreparedView>,
+    /// The local video frame held for the whole banded paint, so a publish between bands cannot
+    /// tear the picture.
+    video_pin: Option<VideoPin>,
+    /// The local video generation the buffered frame was painted from.
+    last_video_generation: u32,
 }
 
 impl AppPainter {
@@ -97,6 +106,8 @@ impl AppPainter {
             footer: None,
             plan: None,
             prepared: None,
+            video_pin: None,
+            last_video_generation: u32::MAX,
         }
     }
 
@@ -120,8 +131,20 @@ impl AppPainter {
         context: ScreenContext,
         theme: ThemeId,
         damage: Option<FrameDamage>,
+        video: Option<&[u8]>,
     ) -> Panel<'a> {
         let presentation = presentation_of(target.screen_id, target.width, target.height);
+        if let Some(pixels) = video {
+            let _ = scale_rgb565_into_band(
+                pixels,
+                LOCAL_VIDEO_WIDTH,
+                LOCAL_VIDEO_HEIGHT,
+                target.frame,
+                target.width,
+                target.height,
+                target.band_top,
+            );
+        }
         let mut canvas = Canvas::band(
             target.frame,
             target.width,
@@ -184,7 +207,10 @@ impl AppPainter {
         frame: &FrameSnapshot,
     ) {
         let overlay = self.overlay;
-        let Some(plan) = self.plan.as_mut() else {
+        let Self {
+            plan, video_pin, ..
+        } = self;
+        let Some(plan) = plan.as_mut() else {
             return;
         };
         let damage = plan.damage;
@@ -192,6 +218,7 @@ impl AppPainter {
         let width = target.width;
         let height = target.height;
         let ground = target.ground;
+        let video = video_pin.as_ref().map(|pin| pin.pixels());
         let mut panel = Self::build_panel(
             overlay,
             ScreenTarget {
@@ -206,6 +233,7 @@ impl AppPainter {
             context,
             frame.theme,
             Some(damage),
+            video,
         );
         panel.paint_prepared(&mut plan.view, frame);
     }
@@ -224,14 +252,30 @@ impl ScreenPainter for AppPainter {
             return None;
         };
         if info.width == 0 || info.strip_rows >= info.height {
+            self.video_pin = None;
             return None;
         }
+        self.video_pin = if frame.page == PageId::Video {
+            media::video_pin()
+        } else {
+            None
+        };
+        let video_generation = if frame.page == PageId::Video {
+            media::video_generation()
+        } else {
+            0
+        };
+        let video_new =
+            frame.page == PageId::Video && video_generation != self.last_video_generation;
         let width = info.width;
         let height = info.height;
         let ground = info.ground;
         let viewport = presentation_of(info.screen_id, width, height).viewport();
         let mut ship = None;
-        let source = if self.previous(frame).is_none() {
+        let source = if video_new {
+            ship = Some(FrameDamage::FULL);
+            Source::Full
+        } else if self.previous(frame).is_none() {
             Source::Full
         } else if let Some(shift) = self.shift(frame) {
             let (_repaint, mut rows) = scroll_damage(&shift, width as u16, height as u16);
@@ -292,6 +336,9 @@ impl ScreenPainter for AppPainter {
         );
         let shipping = ship.unwrap_or(damage);
         self.damage = shipping;
+        if frame.page == PageId::Video {
+            self.last_video_generation = video_generation;
+        }
         self.plan = Some(FramePlan {
             damage: shipping,
             next,
@@ -303,6 +350,7 @@ impl ScreenPainter for AppPainter {
     }
 
     fn end_frame(&mut self, _context: ScreenContext, snapshot: &dyn Any) {
+        self.video_pin = None;
         let Some(plan) = self.plan.take() else {
             return;
         };
@@ -401,6 +449,12 @@ impl ScreenPainter for AppPainter {
         let screen_id = target.screen_id;
         let mut next = FramePrint::new();
         let mut layout = self.layout;
+        let direct_pin = if frame.page == PageId::Video {
+            media::video_pin()
+        } else {
+            None
+        };
+        let video = direct_pin.as_ref().map(|pin| pin.pixels());
         let damage = {
             let mut panel = Self::build_panel(
                 self.overlay,
@@ -416,6 +470,7 @@ impl ScreenPainter for AppPainter {
                 context,
                 frame.theme,
                 None,
+                video,
             );
             panel.view_measured(
                 frame,
@@ -470,6 +525,7 @@ impl ScreenPainter for AppPainter {
                 },
                 context,
                 frame.theme,
+                None,
                 None,
             );
             panel.declare(frame, |snapshot, ui| {
@@ -553,6 +609,8 @@ impl ScreenPainter for AppPainter {
         self.footer = None;
         self.plan = None;
         self.prepared = None;
+        self.video_pin = None;
+        self.last_video_generation = u32::MAX;
     }
 }
 

@@ -38,9 +38,9 @@ use render::wire;
 use runtime::Runtime;
 use runtime::coordinator::VoiceSystem;
 use runtime::coordinator::{
-    CaptureSystem, DemandSystem, FilesSystem, GovernorSystem, HttpSystem, NetworkSystem,
-    NoticeSystem, PageSystem, PlaybackSystem, RecordingSystem, Schedule, StatusSystem,
-    SystemLogSystem, SystemSystem, WebSystem, run_loop,
+    CaptureSystem, DemandSystem, FilesSystem, GovernorSystem, HttpSystem, MediaSystem,
+    NetworkSystem, NoticeSystem, PageSystem, PlaybackSystem, RecordingSystem, Schedule,
+    StatusSystem, SystemLogSystem, SystemSystem, WebSystem, run_loop,
 };
 use runtime::feature::input::{IntentBus, input_task};
 use runtime::feature::playback::{playback_tasks, share};
@@ -326,6 +326,7 @@ where
             runtime::feature::files::FilesHub::shared(shared, recording)
         })
     });
+    let media_enabled = files.is_some() && storage.is_some();
     let motion_caps = board.motion_capabilities();
     let backed = Backed {
         files: files.is_some(),
@@ -424,6 +425,12 @@ where
     if let Wifi::Worker(worker) = wifi {
         worker.spawn(spawner, shared, voice);
     }
+    if media_enabled && let Some(storage) = storage {
+        spawner.spawn(
+            runtime::feature::media::task(&runtime.media, bus, storage, shared, files)
+                .expect("the media task fits its slot"),
+        );
+    }
 
     let state = manager.state_ref();
     let mut schedule = Schedule::new();
@@ -438,6 +445,7 @@ where
     }
     schedule.register(PlaybackSystem::new(state.playback, playback, shared));
     schedule.register(RecordingSystem::new(recording, shared));
+    schedule.register(MediaSystem::new(&runtime.media, media_enabled, remote));
     if let Some(files) = files {
         schedule.register(FilesSystem::new(files));
     }

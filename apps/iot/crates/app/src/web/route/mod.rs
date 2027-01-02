@@ -404,7 +404,14 @@ pub(crate) fn write_manifest(out: &mut impl Sink, state: Option<&WebState>) -> b
                 &["recording"],
                 &[],
             ))
-        && (!files || emit("files", &["backed", "sensors"], &["files"], &["files"], &[]))
+        && (!files
+            || emit(
+                "files",
+                &["backed", "sensors", "local_media"],
+                &["files"],
+                &["files"],
+                &[],
+            ))
         && (!cfg!(feature = "remote")
             || ((!cfg!(feature = "raster")
                 || emit(

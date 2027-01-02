@@ -169,6 +169,7 @@ pub(super) unsafe fn frame_snapshot_into(
         addr_of_mut!((*p).actions).write(state.actions);
         addr_of_mut!((*p).dropped_intents).write(state.dropped_intents);
         addr_of_mut!((*p).recording).write(state.recording_snapshot());
+        addr_of_mut!((*p).local_media).write(state.local_media);
         core::ptr::copy_nonoverlapping(pages, addr_of_mut!((*p).pages), 1);
         addr_of_mut!((*p).camera).write(iot_core::drivers::camera::CameraSnapshot::STARTING);
         addr_of_mut!((*p).motion).write(state.motion.sample);

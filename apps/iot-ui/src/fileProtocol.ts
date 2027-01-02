@@ -46,6 +46,11 @@ export type FilesRequest =
   | { action: 'mkdir'; path: string }
   | { action: 'rename'; from: string; to: string }
   | { action: 'delete'; path: string }
+  | { action: 'openText'; path: string }
+  | { action: 'playMedia'; path: string }
+  | { action: 'stopMedia' }
+  | { action: 'pauseMedia' }
+  | { action: 'resumeMedia' }
   | { action: 'download'; path: string }
   | {
       action: 'upload';

@@ -5677,6 +5677,19 @@ button.overview-card:focus-visible {
   background: color-mix(in srgb, var(--deck-accent) 14%, transparent);
 }
 
+.files-row.is-media,
+.files-card.is-media {
+  box-shadow: inset 2px 0 0 var(--deck-accent);
+}
+
+.files-card.is-media {
+  border-color: var(--deck-accent);
+}
+
+.files-media-bar {
+  margin-top: 0;
+}
+
 .files-name {
   display: flex;
   align-items: center;

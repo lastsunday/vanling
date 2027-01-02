@@ -201,6 +201,12 @@ pub fn close_channel(shared: &Shared, handle: MixHandle) {
     shared.lock(|output| output.mixer.close(handle));
 }
 
+/// Sets how many queued samples a channel needs before it starts playing.
+#[cfg_attr(not(feature = "wifi"), allow(dead_code))]
+pub fn set_start_pending(shared: &Shared, handle: MixHandle, samples: usize) {
+    shared.lock(|output| output.mixer.set_start_pending(handle, samples));
+}
+
 /// Input samples consumed across all channels, for the wire-rate query.
 #[cfg_attr(not(feature = "wifi"), allow(dead_code))]
 pub fn samples_taken(shared: &Shared) -> u32 {

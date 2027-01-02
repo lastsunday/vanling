@@ -105,6 +105,7 @@ fn the_frame_projection_owns_every_state_domain() {
             audio: _,
             playback: _,
             recording: _,
+            local_media: _,
             camera_active: _,
             network: _,
             http: _,

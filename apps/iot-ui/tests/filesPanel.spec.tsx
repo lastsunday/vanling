@@ -4,7 +4,9 @@ import { MantineProvider } from '@mantine/core';
 import { FilesPanel } from '../src/components/workspace/FilesPanel';
 import { FILE_FLAG_FIN, LANE_FILES_OUT, encodeFileFrame } from '../src/fileProtocol';
 import type { FilesEvent } from '../src/fileProtocol';
+import { BACKED, type DeviceState } from '../src/schemas';
 import type { DeviceSession } from '../src/session';
+import { state as baseState } from './fixtures';
 
 class FakeSession {
   readonly requests: Array<Record<string, unknown>> = [];
@@ -55,7 +57,11 @@ function vlrFile() {
 
 type SetupEntry = string | { name: string; dir?: boolean };
 
-function setupDownload(complete: boolean, entries: SetupEntry[] = ['recording-0.vlr']) {
+function setupDownload(
+  complete: boolean,
+  entries: SetupEntry[] = ['recording-0.vlr'],
+  options: { online?: boolean; state?: DeviceState } = {},
+) {
   const session = new FakeSession();
   let nextTransfer = 3;
   session.handler = async (body) => {
@@ -94,6 +100,21 @@ function setupDownload(complete: boolean, entries: SetupEntry[] = ['recording-0.
     if (body.action === 'delete') {
       return { action: 'delete', path: body.path };
     }
+    if (body.action === 'openText') {
+      return { action: 'openText', path: body.path };
+    }
+    if (body.action === 'playMedia') {
+      return { action: 'playMedia', path: body.path };
+    }
+    if (body.action === 'stopMedia') {
+      return { action: 'stopMedia' };
+    }
+    if (body.action === 'pauseMedia') {
+      return { action: 'pauseMedia' };
+    }
+    if (body.action === 'resumeMedia') {
+      return { action: 'resumeMedia' };
+    }
     return { action: 'ack', transfer: body.transfer, offset: body.offset };
   };
   const createObjectURL = vi.fn((_blob: Blob) => 'blob:test');
@@ -105,7 +126,11 @@ function setupDownload(complete: boolean, entries: SetupEntry[] = ['recording-0.
   const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
   const view = render(
     <MantineProvider env="test">
-      <FilesPanel session={session.asSession()} online />
+      <FilesPanel
+        session={session.asSession()}
+        online={options.online ?? true}
+        state={options.state}
+      />
     </MantineProvider>,
   );
   return { session, createObjectURL, click, view };
@@ -325,5 +350,339 @@ describe('FilesPanel downloads', () => {
       ).toEqual(['a.txt', 'b.txt']),
     );
     await waitFor(() => expect(screen.queryByText('Delete 2 items?')).toBeNull());
+  });
+});
+
+describe('FilesPanel device reading', () => {
+  it('sends openText from the context menu for text files only', async () => {
+    const { session } = setupDownload(true, ['notes.txt', 'song.mp3']);
+    await waitFor(() =>
+      expect(session.requests.some((body) => body.action === 'list')).toBe(true),
+    );
+    fireEvent.click(await screen.findByLabelText('More actions notes.txt'));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Read on device' }));
+    await waitFor(() =>
+      expect(session.requests).toContainEqual({
+        action: 'openText',
+        path: 'notes.txt',
+      }),
+    );
+    fireEvent.click(screen.getByLabelText('More actions song.mp3'));
+    expect(screen.queryByRole('menuitem', { name: 'Read on device' })).toBeNull();
+  });
+
+  it('disables reading on device without storage or while offline', async () => {
+    const noStorage: DeviceState = {
+      ...baseState,
+      backed: baseState.backed & ~BACKED.files,
+    };
+    const { session, view } = setupDownload(true, ['notes.txt'], {
+      state: noStorage,
+    });
+    await waitFor(() =>
+      expect(session.requests.some((body) => body.action === 'list')).toBe(true),
+    );
+    fireEvent.click(await screen.findByLabelText('More actions notes.txt'));
+    const disabled = screen.getByRole('menuitem', {
+      name: 'Read on device',
+    }) as HTMLButtonElement;
+    expect(disabled.disabled).toBe(true);
+    fireEvent.click(disabled);
+    expect(session.requests.some((body) => body.action === 'openText')).toBe(false);
+
+    view.rerender(
+      <MantineProvider env="test">
+        <FilesPanel session={session.asSession()} online={false} state={baseState} />
+      </MantineProvider>,
+    );
+    const offline = screen.getByRole('menuitem', {
+      name: 'Read on device',
+    }) as HTMLButtonElement;
+    expect(offline.disabled).toBe(true);
+  });
+
+  it('shows opening, reading and failure states from local_media', async () => {
+    const loading: DeviceState = {
+      ...baseState,
+      local_media: { kind: 1, phase: 1, error: 0, path: 'notes.txt', paused: false },
+    };
+    const { session, view } = setupDownload(true, ['notes.txt'], {
+      state: loading,
+    });
+    expect(await screen.findByText('Opening notes.txt on the device…')).toBeTruthy();
+    const active: DeviceState = {
+      ...baseState,
+      local_media: { kind: 1, phase: 2, error: 0, path: 'notes.txt', paused: false },
+    };
+    view.rerender(
+      <MantineProvider env="test">
+        <FilesPanel session={session.asSession()} online state={active} />
+      </MantineProvider>,
+    );
+    expect(await screen.findByText('Reading notes.txt on the device')).toBeTruthy();
+    const failed: DeviceState = {
+      ...baseState,
+      local_media: { kind: 1, phase: 3, error: 7, path: 'notes.txt', paused: false },
+    };
+    view.rerender(
+      <MantineProvider env="test">
+        <FilesPanel session={session.asSession()} online state={failed} />
+      </MantineProvider>,
+    );
+    expect(
+      await screen.findByText('On-device reading failed (notes.txt): Device busy'),
+    ).toBeTruthy();
+  });
+
+  it('surfaces an openText request failure in the panel alert', async () => {
+    const { session } = setupDownload(true, ['notes.txt']);
+    await waitFor(() =>
+      expect(session.requests.some((body) => body.action === 'list')).toBe(true),
+    );
+    const handler = session.handler;
+    session.handler = async (body) => {
+      if (body.action === 'openText') {
+        throw new Error('device busy');
+      }
+      return handler(body);
+    };
+    fireEvent.click(await screen.findByLabelText('More actions notes.txt'));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Read on device' }));
+    expect(await screen.findByText('Action failed: device busy')).toBeTruthy();
+  });
+});
+
+describe('FilesPanel device music', () => {
+  it('sends playMedia from the context menu for device music formats only', async () => {
+    const { session } = setupDownload(true, ['track.opus', 'notes.txt', 'clip.m4a']);
+    await waitFor(() =>
+      expect(session.requests.some((body) => body.action === 'list')).toBe(true),
+    );
+    fireEvent.click(await screen.findByLabelText('More actions track.opus'));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Play on device' }));
+    await waitFor(() =>
+      expect(session.requests).toContainEqual({
+        action: 'playMedia',
+        path: 'track.opus',
+      }),
+    );
+    fireEvent.click(screen.getByLabelText('More actions notes.txt'));
+    expect(screen.queryByRole('menuitem', { name: 'Play on device' })).toBeNull();
+    fireEvent.click(screen.getByLabelText('More actions clip.m4a'));
+    expect(screen.queryByRole('menuitem', { name: 'Play on device' })).toBeNull();
+  });
+
+  it('disables playback on device without storage or while offline', async () => {
+    const noStorage: DeviceState = {
+      ...baseState,
+      backed: baseState.backed & ~BACKED.files,
+    };
+    const { session, view } = setupDownload(true, ['track.wav'], {
+      state: noStorage,
+    });
+    await waitFor(() =>
+      expect(session.requests.some((body) => body.action === 'list')).toBe(true),
+    );
+    fireEvent.click(await screen.findByLabelText('More actions track.wav'));
+    const disabled = screen.getByRole('menuitem', {
+      name: 'Play on device',
+    }) as HTMLButtonElement;
+    expect(disabled.disabled).toBe(true);
+    fireEvent.click(disabled);
+    expect(session.requests.some((body) => body.action === 'playMedia')).toBe(false);
+
+    view.rerender(
+      <MantineProvider env="test">
+        <FilesPanel session={session.asSession()} online={false} state={baseState} />
+      </MantineProvider>,
+    );
+    const offline = screen.getByRole('menuitem', {
+      name: 'Play on device',
+    }) as HTMLButtonElement;
+    expect(offline.disabled).toBe(true);
+  });
+
+  it('shows buffering, playing and failure states and stops playback', async () => {
+    const loading: DeviceState = {
+      ...baseState,
+      local_media: { kind: 2, phase: 1, error: 0, path: 'music/track.flac', paused: false },
+    };
+    const { session, view } = setupDownload(true, ['track.flac'], {
+      state: loading,
+    });
+    expect(await screen.findByText('Buffering music/track.flac on the device…')).toBeTruthy();
+    const active: DeviceState = {
+      ...baseState,
+      local_media: { kind: 2, phase: 2, error: 0, path: 'music/track.flac', paused: false },
+    };
+    view.rerender(
+      <MantineProvider env="test">
+        <FilesPanel session={session.asSession()} online state={active} />
+      </MantineProvider>,
+    );
+    expect(await screen.findByText('Playing music/track.flac on the device')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Stop playback' }));
+    await waitFor(() =>
+      expect(session.requests).toContainEqual({ action: 'stopMedia' }),
+    );
+    const failed: DeviceState = {
+      ...baseState,
+      local_media: { kind: 2, phase: 3, error: 5, path: 'music/track.flac', paused: false },
+    };
+    view.rerender(
+      <MantineProvider env="test">
+        <FilesPanel session={session.asSession()} online state={failed} />
+      </MantineProvider>,
+    );
+    expect(
+      await screen.findByText('On-device playback failed (music/track.flac): Decode failed'),
+    ).toBeTruthy();
+  });
+
+  it('surfaces a playMedia request failure in the panel alert', async () => {
+    const { session } = setupDownload(true, ['track.mp3']);
+    await waitFor(() =>
+      expect(session.requests.some((body) => body.action === 'list')).toBe(true),
+    );
+    const handler = session.handler;
+    session.handler = async (body) => {
+      if (body.action === 'playMedia') {
+        throw new Error('device busy');
+      }
+      return handler(body);
+    };
+    fireEvent.click(await screen.findByLabelText('More actions track.mp3'));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Play on device' }));
+    expect(await screen.findByText('Action failed: device busy')).toBeTruthy();
+  });
+});
+
+describe('FilesPanel device video', () => {
+  it('sends playMedia from the context menu for MJPEG files only', async () => {
+    const { session } = setupDownload(true, ['clip.mjpg', 'loop.MJPEG', 'film.mp4']);
+    await waitFor(() =>
+      expect(session.requests.some((body) => body.action === 'list')).toBe(true),
+    );
+    fireEvent.click(await screen.findByLabelText('More actions clip.mjpg'));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Play on device' }));
+    await waitFor(() =>
+      expect(session.requests).toContainEqual({
+        action: 'playMedia',
+        path: 'clip.mjpg',
+      }),
+    );
+    fireEvent.click(screen.getByLabelText('More actions loop.MJPEG'));
+    expect(screen.queryByRole('menuitem', { name: 'Play on device' })).not.toBeNull();
+    fireEvent.click(screen.getByLabelText('More actions film.mp4'));
+    expect(screen.queryByRole('menuitem', { name: 'Play on device' })).toBeNull();
+  });
+
+  it('hides video playback without a panel or storage and disables it offline', async () => {
+    const withFiles: DeviceState = {
+      ...baseState,
+      backed: baseState.backed | BACKED.files,
+    };
+    const noPanel: DeviceState = {
+      ...withFiles,
+      display: { ...baseState.display!, panelPresent: false },
+    };
+    const noPanelSetup = setupDownload(true, ['clip.mjpg'], { state: noPanel });
+    await waitFor(() =>
+      expect(noPanelSetup.session.requests.some((body) => body.action === 'list')).toBe(true),
+    );
+    fireEvent.click(await screen.findByLabelText('More actions clip.mjpg'));
+    expect(screen.queryByRole('menuitem', { name: 'Play on device' })).toBeNull();
+    cleanup();
+
+    const noStorage: DeviceState = {
+      ...withFiles,
+      backed: withFiles.backed & ~BACKED.files,
+    };
+    const noStorageSetup = setupDownload(true, ['clip.mjpg'], { state: noStorage });
+    await waitFor(() =>
+      expect(noStorageSetup.session.requests.some((body) => body.action === 'list')).toBe(true),
+    );
+    fireEvent.click(await screen.findByLabelText('More actions clip.mjpg'));
+    expect(screen.queryByRole('menuitem', { name: 'Play on device' })).toBeNull();
+    cleanup();
+
+    const { session, view } = setupDownload(true, ['clip.mjpg'], { state: withFiles });
+    await waitFor(() =>
+      expect(session.requests.some((body) => body.action === 'list')).toBe(true),
+    );
+    fireEvent.click(await screen.findByLabelText('More actions clip.mjpg'));
+    view.rerender(
+      <MantineProvider env="test">
+        <FilesPanel session={session.asSession()} online={false} state={withFiles} />
+      </MantineProvider>,
+    );
+    const disabled = screen.getByRole('menuitem', {
+      name: 'Play on device',
+    }) as HTMLButtonElement;
+    expect(disabled.disabled).toBe(true);
+    fireEvent.click(disabled);
+    expect(session.requests.some((body) => body.action === 'playMedia')).toBe(false);
+  });
+
+  it('shows video loading, paused and failure states and controls pause, resume and stop', async () => {
+    const loading: DeviceState = {
+      ...baseState,
+      local_media: { kind: 3, phase: 1, error: 0, path: 'clips/loop.mjpg', paused: false },
+    };
+    const { session, view } = setupDownload(true, ['loop.mjpg'], { state: loading });
+    expect(
+      await screen.findByText('Buffering clips/loop.mjpg on the device…'),
+    ).toBeTruthy();
+
+    const active: DeviceState = {
+      ...baseState,
+      local_media: { kind: 3, phase: 2, error: 0, path: 'clips/loop.mjpg', paused: false },
+    };
+    view.rerender(
+      <MantineProvider env="test">
+        <FilesPanel session={session.asSession()} online state={active} />
+      </MantineProvider>,
+    );
+    expect(
+      await screen.findByText('Playing clips/loop.mjpg on the device'),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Pause' }));
+    await waitFor(() =>
+      expect(session.requests).toContainEqual({ action: 'pauseMedia' }),
+    );
+
+    const paused: DeviceState = {
+      ...baseState,
+      local_media: { kind: 3, phase: 2, error: 0, path: 'clips/loop.mjpg', paused: true },
+    };
+    view.rerender(
+      <MantineProvider env="test">
+        <FilesPanel session={session.asSession()} online state={paused} />
+      </MantineProvider>,
+    );
+    expect(
+      await screen.findByText('Paused clips/loop.mjpg on the device'),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Resume' }));
+    await waitFor(() =>
+      expect(session.requests).toContainEqual({ action: 'resumeMedia' }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Stop playback' }));
+    await waitFor(() =>
+      expect(session.requests).toContainEqual({ action: 'stopMedia' }),
+    );
+
+    const failed: DeviceState = {
+      ...baseState,
+      local_media: { kind: 3, phase: 3, error: 3, path: 'clips/loop.mjpg', paused: false },
+    };
+    view.rerender(
+      <MantineProvider env="test">
+        <FilesPanel session={session.asSession()} online state={failed} />
+      </MantineProvider>,
+    );
+    expect(
+      await screen.findByText('On-device playback failed (clips/loop.mjpg): Unsupported file type'),
+    ).toBeTruthy();
   });
 });

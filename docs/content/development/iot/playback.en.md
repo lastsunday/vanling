@@ -3,8 +3,8 @@ title = "Playback Semantics"
 weight = 70
 sort_by = "weight"
 [extra]
-source_file_hash = "5521c9dc27953f015964e76c5e0e12163f09652f"
-translated_at = "2026-12-22T07:03:09Z"
+source_file_hash = "0df67a7f7ad4d87b32389923d7531fa80d9776a8"
+translated_at = "2027-01-02T08:49:16Z"
 +++
 
 # Playback Semantics
@@ -95,6 +95,10 @@ Moving `TAP` from two notes to three is the largest concession in this version: 
 Parsing runs through `from_midi` inside `play()`, which is on the cooperative side and can allocate; the feed interrupt walks the parsed note table and never touches a byte of the file.
 
 `from_midi` skips every event an earcon does not use — track names, program changes, controllers, sysex — rather than refusing the file. A DAW writes those by default, so refusing a file for carrying them would make the one authoring tool in use the one that does not work. Tracks are concatenated in file order: a piece split across tracks is one sound, not several, and reading them apart would silently play only the first.
+
+### Local music and video (stages 4/5)
+
+Local music is neither a page cue nor a WebSocket source: `MediaEngine`'s `StoredCodec` reads the file in 4 KiB chunks from `SharedStorage`, decodes WAV/Opus/MP3/FLAC and resamples to 16 kHz mono i16, and pushes it into the master mixer through an independent `MixHandle` on `DeviceSink` (the same stream-channel and 3× upsampling path as remote voice/file playback, not a one-shot source slot). The 4,800-sample (300 ms) start gate, draining before closing with a fade at natural end, and closing the old channel before opening the new one on a track switch match the remote-stream rules; local music excludes recording and recording playback. Its phase is reported by `LocalMediaState` (`Idle`/`Opening`/`Active`/`Failed`, plus `paused`), not inferred from `PlaybackState`; volume still shares `set_volume`. Local video (stage 5, MJPEG→RGB565) writes only the panel frame buffers, opens no audio channel, and is silent.
 
 ### The ramp is inferred, not declared
 

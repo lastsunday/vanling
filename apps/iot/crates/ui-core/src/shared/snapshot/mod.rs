@@ -14,8 +14,8 @@ use crate::shared::i18n::Lang;
 use crate::shared::model::DeviceState;
 use crate::shared::model::{
     AudioPhase, Backed, Backlight, CertificateState, Clipboard, ClockWrite, DeviceFacts,
-    DiagnosticsState, GlassBreath, Glow, Health, HttpState, InputMark, LinkMark, LogConfig,
-    MAX_RECORDINGS, PlaybackPhase, RecordingSummary, ServerState, SntpServer, SntpSync,
+    DiagnosticsState, GlassBreath, Glow, Health, HttpState, InputMark, LinkMark, LocalMediaState,
+    LogConfig, MAX_RECORDINGS, PlaybackPhase, RecordingSummary, ServerState, SntpServer, SntpSync,
     SurfaceRole, TimeOfDay, UtcOffset,
 };
 use crate::shared::route::PageId;
@@ -349,8 +349,8 @@ pub use self::projection::{
     NO_REDACTION, ProjectedFrame, ProjectedWeb, RedactionHook, RedactionMask, ScreenProjection,
 };
 pub use self::web::{
-    FIELD_ALL, STATE_BYTES, WebLight, WebRecording, WebState, diff_message, field_mask,
-    fields_mask, full_message,
+    FIELD_ALL, STATE_BYTES, WebLight, WebLocalMedia, WebRecording, WebState, diff_message,
+    field_mask, fields_mask, full_message,
 };
 
 /// Extracted so a renderer holds no reference into the state. `demand` stays because the
@@ -400,6 +400,7 @@ pub struct FrameSnapshot {
     pub actions: u32,
     pub dropped_intents: u32,
     pub recording: RecordingSnapshot,
+    pub local_media: LocalMediaState,
     pub pages: PageSnapshot,
     pub camera: CameraSnapshot,
     pub motion: Option<MotionSample>,
@@ -453,6 +454,7 @@ impl PartialEq for FrameSnapshot {
             && self.actions == other.actions
             && self.dropped_intents == other.dropped_intents
             && self.recording == other.recording
+            && self.local_media == other.local_media
             && self.camera == other.camera
             && self.motion_caps == other.motion_caps
             && self.clipboard == other.clipboard

@@ -100,7 +100,7 @@ describe('manifest resolution', () => {
   });
 
   it('maps the files module and synthesizes it from the storage capability', () => {
-    expect(fieldsForView('files')).toEqual(['backed', 'sensors']);
+    expect(fieldsForView('files')).toEqual(['backed', 'sensors', 'local_media']);
     const withFiles = resolveManifest(
       {
         ...manifest,
@@ -110,7 +110,7 @@ describe('manifest resolution', () => {
             type: 'files',
             instance: 0,
             version: '1.0',
-            fields: ['backed', 'sensors'],
+            fields: ['backed', 'sensors', 'local_media'],
             groups: ['files'],
             actions: ['files'],
             assets: [],
@@ -127,6 +127,7 @@ describe('manifest resolution', () => {
     const synthesized = resolveManifest(null, { ...state, backed: 31 | 64 });
     expect(synthesized.views).toContain('files');
     const module = synthesized.modules.find((item) => item.module.type === 'files');
+    expect(module?.module.fields).toEqual(['backed', 'sensors', 'local_media']);
     expect(module?.module.groups).toEqual(['files']);
     expect(module?.module.actions).toEqual(['files']);
     expect(resolveManifest(null, { ...state, backed: 31 }).views).not.toContain('files');

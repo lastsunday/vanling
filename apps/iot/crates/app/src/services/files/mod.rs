@@ -99,6 +99,10 @@ impl FilesService {
         self.sync_playing_impl(playing);
     }
 
+    pub(crate) fn sync_media(&mut self, path: Option<FilePath>) {
+        self.sync_media_impl(path);
+    }
+
     pub(crate) fn request_reload(&mut self) {
         self.request_reload_impl();
     }

@@ -23,9 +23,9 @@ use iot_core::drivers::media;
 use self::pacing::{FramePacer, Wait};
 pub(crate) use self::systems::VoiceSystem;
 pub(crate) use self::systems::{
-    CaptureSystem, DemandSystem, FilesSystem, GovernorSystem, HttpSystem, NetworkSystem,
-    NoticeSystem, PageSystem, PlaybackSystem, RecordingSystem, Schedule, StatusSystem,
-    SystemLogSystem, SystemSystem, WebSystem,
+    CaptureSystem, DemandSystem, FilesSystem, GovernorSystem, HttpSystem, MediaSystem,
+    NetworkSystem, NoticeSystem, PageSystem, PlaybackSystem, RecordingSystem, Schedule,
+    StatusSystem, SystemLogSystem, SystemSystem, WebSystem,
 };
 
 #[allow(clippy::too_many_arguments)]

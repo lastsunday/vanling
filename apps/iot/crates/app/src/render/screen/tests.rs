@@ -1,5 +1,7 @@
 use super::*;
-use crate::shared::model::{DisplayPolicy, DisplayState};
+use crate::shared::model::{
+    DisplayPolicy, DisplayState, FilePath, LocalMediaKind, LocalMediaState,
+};
 use crate::shared::snapshot::FrameSnapshot;
 use crate::state::LightState;
 use alloc::rc::Rc;
@@ -249,6 +251,20 @@ fn frame_with_breath(page: PageId, breath: Option<GlassBreath>) -> FrameSnapshot
     FrameSnapshot {
         glass_breath: breath,
         ..frame_on(page, Mode::Continuous)
+    }
+}
+
+fn video_frame(paused: bool) -> FrameSnapshot {
+    let path = FilePath::parse("clips/loop.mjpg").unwrap();
+    let mut media = LocalMediaState::default();
+    let generation = media.open(LocalMediaKind::Video, path);
+    assert!(media.started(LocalMediaKind::Video, path, generation));
+    if paused {
+        assert!(media.pause());
+    }
+    FrameSnapshot {
+        local_media: media,
+        ..frame_on(PageId::Video, Mode::Continuous)
     }
 }
 
@@ -758,6 +774,74 @@ fn releasing_the_remote_only_lane_puts_the_users_page_back() {
     assert!(
         screen.borrow().paints > paints,
         "the page the lane overwrote must be drawn again"
+    );
+}
+
+#[test]
+fn a_video_page_repaints_each_decoded_frame_and_parks_when_paused() {
+    let screen = FakeScreen::new();
+    let state = screen.handle();
+    let mut r = ScreenRenderer::new(0, Box::new(screen), Box::new(NullPainter), false);
+    let frame = video_frame(false);
+    assert_eq!(
+        r.on_appearance(Appearance::Frame(&frame), 0),
+        Drive::TimeDriven,
+        "a running local video keeps the loop awake"
+    );
+    assert_eq!(state.borrow().paints, 1);
+    assert_eq!(r.step(100), Drive::TimeDriven);
+    assert_eq!(
+        state.borrow().paints,
+        1,
+        "no new decoded frame means no repaint"
+    );
+
+    r.set_video_generation(1);
+    assert_eq!(r.step(200), Drive::TimeDriven);
+    assert_eq!(
+        state.borrow().paints,
+        2,
+        "a new frame repaints even when the snapshot did not change"
+    );
+    assert_eq!(r.step(300), Drive::TimeDriven);
+    assert_eq!(state.borrow().paints, 2);
+
+    let paused = video_frame(true);
+    assert_eq!(
+        r.on_appearance(Appearance::Frame(&paused), 400),
+        Drive::Idle
+    );
+    assert_eq!(state.borrow().paints, 3, "the paused label lands once");
+    assert_eq!(r.step(500), Drive::Idle);
+    assert_eq!(
+        state.borrow().paints,
+        3,
+        "a paused video parks instead of spinning"
+    );
+
+    assert_eq!(
+        r.on_appearance(Appearance::Frame(&frame), 600),
+        Drive::TimeDriven
+    );
+    assert_eq!(state.borrow().paints, 4);
+    assert_eq!(r.step(700), Drive::TimeDriven);
+    assert_eq!(state.borrow().paints, 4);
+    r.set_video_generation(2);
+    assert_eq!(r.step(800), Drive::TimeDriven);
+    assert_eq!(state.borrow().paints, 5);
+
+    assert_eq!(
+        r.on_appearance(
+            Appearance::Frame(&frame_on(PageId::Files, Mode::Continuous)),
+            900
+        ),
+        Drive::Idle
+    );
+    assert_eq!(state.borrow().paints, 6);
+    assert_eq!(
+        r.step(1_000),
+        Drive::Idle,
+        "leaving the video page stops the time-driven loop"
     );
 }
 

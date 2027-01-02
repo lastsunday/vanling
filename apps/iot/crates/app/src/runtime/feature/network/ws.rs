@@ -27,7 +27,10 @@ use crate::runtime::feature::recording::{
     RECORDING_CHUNK_BYTES, RECORDING_HEADER, RecordingHub, recording_header,
 };
 use crate::runtime::feature::voice;
-use crate::shared::intent::{AudioIntent, BusinessIntent, Intent, PlaybackAction, RecordingIntent};
+use crate::shared::intent::{
+    AudioIntent, BusinessIntent, Intent, MediaIntent, PlaybackAction, RecordingIntent,
+};
+use crate::shared::model::{FilePath, LocalMediaKind, media_kind_for_path};
 use crate::shared::snapshot::{
     FIELD_ALL, STATE_BYTES, WebState, diff_message, fields_mask, full_message,
 };
@@ -858,6 +861,23 @@ impl FileSession {
     }
 }
 
+fn open_text_request(object: &Object<'_>) -> Result<(FilePath, BusinessIntent), &'static str> {
+    let path = object.str("path").ok_or("no path")?;
+    let path = FilePath::parse(path).ok_or("invalid path")?;
+    Ok((path, BusinessIntent::Media(MediaIntent::OpenText(path))))
+}
+
+fn play_media_request(object: &Object<'_>) -> Result<(FilePath, BusinessIntent), &'static str> {
+    let path = object.str("path").ok_or("no path")?;
+    let path = FilePath::parse(path).ok_or("invalid path")?;
+    let intent = match media_kind_for_path(path.as_str()) {
+        LocalMediaKind::Music => MediaIntent::PlayMusic(path),
+        LocalMediaKind::Video => MediaIntent::PlayVideo(path),
+        _ => return Err("not playable"),
+    };
+    Ok((path, BusinessIntent::Media(intent)))
+}
+
 fn files_action_body(action: &str) -> VecSink {
     let mut out = VecSink(Vec::new());
     let _ = out.write(b"{\"action\":") && push_string(&mut out, action.as_bytes());
@@ -1009,6 +1029,63 @@ async fn handle_files_text(
                 }
                 Err(reason) => write_err(stream, id, reason, watch).await,
             }
+        }
+        "openText" => {
+            let (path, intent) = match open_text_request(object) {
+                Ok(value) => value,
+                Err(reason) => return write_err(stream, id, reason, watch).await,
+            };
+            match hub.stat(path.as_str()) {
+                Ok(info) if !info.is_dir => {}
+                Ok(_) => return write_err(stream, id, "is a directory", watch).await,
+                Err(reason) => return write_err(stream, id, reason, watch).await,
+            }
+            watch.bus().send(Intent::Remote(intent)).await;
+            let mut body = files_action_body("openText");
+            let _ = body.write(b",\"path\":")
+                && push_string(&mut body, path.as_bytes())
+                && body.write(b"}");
+            send_files_body(stream, id, watch, &body.0).await
+        }
+        "playMedia" => {
+            let (path, intent) = match play_media_request(object) {
+                Ok(value) => value,
+                Err(reason) => return write_err(stream, id, reason, watch).await,
+            };
+            match hub.stat(path.as_str()) {
+                Ok(info) if !info.is_dir => {}
+                Ok(_) => return write_err(stream, id, "is a directory", watch).await,
+                Err(reason) => return write_err(stream, id, reason, watch).await,
+            }
+            watch.bus().send(Intent::Remote(intent)).await;
+            let mut body = files_action_body("playMedia");
+            let _ = body.write(b",\"path\":")
+                && push_string(&mut body, path.as_bytes())
+                && body.write(b"}");
+            send_files_body(stream, id, watch, &body.0).await
+        }
+        "stopMedia" => {
+            watch
+                .bus()
+                .send(Intent::Remote(BusinessIntent::Media(MediaIntent::Stop)))
+                .await;
+            let mut body = files_action_body("stopMedia");
+            let _ = body.write(b"}");
+            send_files_body(stream, id, watch, &body.0).await
+        }
+        "pauseMedia" | "resumeMedia" => {
+            let intent = if action == "pauseMedia" {
+                MediaIntent::Pause
+            } else {
+                MediaIntent::Resume
+            };
+            watch
+                .bus()
+                .send(Intent::Remote(BusinessIntent::Media(intent)))
+                .await;
+            let mut body = files_action_body(action);
+            let _ = body.write(b"}");
+            send_files_body(stream, id, watch, &body.0).await
         }
         "mkdir" => {
             let Some(path) = object.str("path") else {
@@ -1992,6 +2069,43 @@ mod tests {
         assert_eq!(wire[0], 0x82);
         assert_eq!(wire[1], 14);
         assert_eq!(&wire[2..5], &[0x16, 1, 7]);
+    }
+
+    #[test]
+    fn an_open_text_request_parses_a_bounded_path_into_a_media_intent() {
+        let object = Object::parse(br#"{"action":"openText","path":"notes/readme.txt"}"#).unwrap();
+        let (path, intent) = open_text_request(&object).expect("valid open text");
+        assert_eq!(path.as_str(), "notes/readme.txt");
+        assert_eq!(intent, BusinessIntent::Media(MediaIntent::OpenText(path)));
+        let missing = Object::parse(br#"{"action":"openText"}"#).unwrap();
+        assert_eq!(open_text_request(&missing), Err("no path"));
+        let too_long = alloc::format!(
+            "{{\"action\":\"openText\",\"path\":\"{}\"}}",
+            "a".repeat(129)
+        );
+        let object = Object::parse(too_long.as_bytes()).unwrap();
+        assert_eq!(open_text_request(&object), Err("invalid path"));
+    }
+
+    #[test]
+    fn a_play_media_request_accepts_music_and_video_and_rejects_other_files() {
+        let object = Object::parse(br#"{"action":"playMedia","path":"music/track.opus"}"#).unwrap();
+        let (path, intent) = play_media_request(&object).expect("valid track");
+        assert_eq!(path.as_str(), "music/track.opus");
+        assert_eq!(intent, BusinessIntent::Media(MediaIntent::PlayMusic(path)));
+        let object = Object::parse(br#"{"action":"playMedia","path":"clips/CLIP.MJPG"}"#).unwrap();
+        let (path, intent) = play_media_request(&object).expect("valid clip");
+        assert_eq!(path.as_str(), "clips/CLIP.MJPG");
+        assert_eq!(intent, BusinessIntent::Media(MediaIntent::PlayVideo(path)));
+        for bad in [
+            br#"{"action":"playMedia","path":"notes/readme.txt"}"#.as_slice(),
+            br#"{"action":"playMedia","path":"clip.mp4"}"#.as_slice(),
+            br#"{"action":"playMedia","path":"../x.mp3"}"#.as_slice(),
+            br#"{"action":"playMedia"}"#.as_slice(),
+        ] {
+            let object = Object::parse(bad).unwrap();
+            assert!(play_media_request(&object).is_err());
+        }
     }
 
     #[test]

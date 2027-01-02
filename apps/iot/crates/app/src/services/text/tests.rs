@@ -1,17 +1,40 @@
 use super::*;
 use crate::services::LocalPage;
+use crate::services::files::{FilesPageListing, FilesRow};
 use crate::services::testkit;
 use crate::services::tests::render_snapshot;
-use crate::shared::intent::{BusinessIntent, ClipboardIntent};
+use crate::shared::i18n::Lang;
+use crate::shared::intent::{BusinessIntent, ClipboardIntent, MediaIntent, NavigationIntent};
+use crate::shared::model::{Backed, Command, FilePath, LocalMediaKind, MediaCommand};
 use crate::shared::route::PageId;
 use crate::shared::snapshot::{ScrollFrame, shift};
 use crate::shared::ui::foundation::selection::word_at;
 use crate::shared::ui::interaction::recognize::TouchGestures;
 use crate::shared::ui::interaction::scroll::{LINE_PX, STEP_LINES};
+use crate::state::{Boot, DeviceManager};
 use iot_core::drivers::input::{GestureEvent, InputEvent, SwipeDirection, TouchStatus};
 use iot_core::ui::font::Face;
+use iot_core::ui::panel::{CONTENT_BOTTOM, PANEL_COLUMNS};
 use iot_core::ui::typeset;
-use iot_core::ui::{Layout, MAX_NODES, Rect, ScrollInfo, TEXT_BYTES};
+use iot_core::ui::{Layout, MAX_NODES, PX, Rect, ScrollInfo, TEXT_BYTES};
+
+fn page_data(text: &str, page: u16, more: bool, limited: bool) -> TextPageData {
+    let bytes = text.as_bytes();
+    assert!(bytes.len() <= TEXT_WINDOW_BYTES);
+    let mut data = TextPageData::cleared();
+    data.file = true;
+    data.page = page;
+    data.more = more;
+    data.limited = limited;
+    data.len = bytes.len() as u16;
+    data.window[..bytes.len()].copy_from_slice(bytes);
+    data
+}
+
+fn relayout(page: &mut TextPage) {
+    let layout = testkit::layout(page, PageId::Text);
+    page.remeasure(&layout);
+}
 
 fn sample(points: &[(TouchStatus, u8, u16, u16)]) -> InputEvent {
     use iot_core::drivers::input::{MAX_TOUCH_POINTS, TouchEvent, TouchPoint, TouchStatus};
@@ -1355,6 +1378,332 @@ fn the_copy_bar_paints_its_own_paper_behind_the_buttons() {
         rgb565(Theme::PANEL.surface.rgb888()),
         "the gap between the buttons is the bar's own paper"
     );
+}
+
+#[test]
+fn a_file_window_wraps_selects_and_copies_only_its_own_bytes() {
+    let mut page = TextPage::default();
+    let data = page_data("alpha beta\ngamma delta", 1, true, false);
+    page.load_document(&data);
+    assert_eq!(page.doc(0), b"alpha beta\ngamma delta");
+    assert!(page.text.file);
+    assert_eq!(page.text.page, 1);
+    assert!(page.text.more);
+    assert!(!page.text.limited);
+    assert_eq!(page.text.line_count, 2, "only the window's lines wrap");
+    let area = page.scroll.areas()[0];
+    let at = page.offset_at(0, area.rect.x + 1, area.rect.y + 1);
+    assert!(
+        at < 5,
+        "a point on the first line lands inside the first word"
+    );
+    page.session.press(0, None);
+    page.session.drag(5);
+    assert_eq!(page.session.selected(page.doc(0)), Some(&b"alpha"[..]));
+    let Some(BusinessIntent::Clipboard(ClipboardIntent::Copy { bytes, len })) = page.copy() else {
+        panic!("a file-window selection did not offer its bytes");
+    };
+    assert_eq!(usize::from(len), 5);
+    assert_eq!(&bytes[..5], b"alpha");
+    assert_eq!(page.session.selection(), None, "copy closes the selection");
+}
+
+#[test]
+fn a_file_window_counts_its_missing_glyphs_for_the_reading_cue() {
+    assert!(!Face::new().has('\u{1F600}'));
+    let mut page = TextPage::default();
+    let data = page_data("ok \u{1F600} 中", 2, false, true);
+    page.load_document(&data);
+    assert_eq!(page.text.missing, 1);
+    assert_eq!(missing_of(&Face::new(), page.doc(0)), 1);
+    let mut snapshot = FrameSnapshot::default();
+    snapshot.page = PageId::Text;
+    page.publish(&mut snapshot.pages);
+    assert!(snapshot.pages.text.file);
+    assert_eq!(snapshot.pages.text.page, 2);
+    assert!(!snapshot.pages.text.more);
+    assert!(snapshot.pages.text.limited);
+    assert_eq!(snapshot.pages.text.window_len as usize, data.len as usize);
+}
+
+#[test]
+fn a_page_with_more_requests_the_next_window_only_at_bottom() {
+    let mut page = TextPage::default();
+    let mut text = alloc::string::String::new();
+    for index in 0..12 {
+        text.push_str(&alloc::format!("line {index:02} text\n"));
+    }
+    page.load_document(&page_data(&text, 1, true, false));
+    relayout(&mut page);
+    assert!(
+        page.scroll.areas()[0].max() > 0,
+        "the fixture must overflow the viewport"
+    );
+    page.tick(0);
+    assert!(
+        !page.take_next_request(),
+        "the top of the page asks for nothing"
+    );
+
+    for _ in 0..64 {
+        page.scroll.scroll(0, 10, 0);
+    }
+    page.tick(0);
+    assert!(page.take_next_request(), "the bottom earns one request");
+    assert!(!page.take_next_request(), "the request is taken once");
+    page.tick(0);
+    assert!(
+        !page.take_next_request(),
+        "a waiting page does not ask the worker again"
+    );
+
+    page.load_document(&page_data("second", 2, false, false));
+    relayout(&mut page);
+    assert_eq!(page.doc(0), b"second");
+    assert_eq!(page.scroll.areas()[0].offset, 0);
+    assert_eq!(page.session.selection(), None);
+    assert!(!page.take_next_request());
+    for _ in 0..64 {
+        page.scroll.scroll(0, 10, 0);
+    }
+    page.tick(0);
+    assert!(
+        !page.take_next_request(),
+        "a last page asks for no successor"
+    );
+}
+
+#[test]
+fn a_reading_window_declares_a_back_control_that_the_specimen_lacks() {
+    let mut page = TextPage::default();
+    assert!(
+        testkit::layout(&page, PageId::Text)
+            .rect(TAG_FILES)
+            .is_none(),
+        "the specimen keeps its original menu layout"
+    );
+    page.load_document(&page_data("read me", 1, false, false));
+    let layout = testkit::layout(&page, PageId::Text);
+    let rect = layout
+        .rect(TAG_FILES)
+        .expect("the back control is declared");
+    let x = u16::try_from(rect.x + rect.w / 2).expect("a panel x");
+    let y = u16::try_from(rect.y + rect.h / 2).expect("a panel y");
+    assert_eq!(
+        send_in(
+            &mut page,
+            GestureEvent::Tap {
+                id: 0,
+                x,
+                y,
+                held_ms: 0,
+                at_ms: 0,
+            },
+            &layout,
+        ),
+        Some(BusinessIntent::Navigation(NavigationIntent::Go(
+            PageId::Files.code()
+        )))
+    );
+}
+
+#[test]
+fn a_reading_declaration_fits_its_arena_in_every_language() {
+    let mut page = TextPage::default();
+    let mut text = alloc::string::String::new();
+    for index in 0..12 {
+        text.push_str(&alloc::format!("line {index:02} 中文内容 12px 文本阅读\n"));
+    }
+    page.load_document(&page_data(&text, 1, true, false));
+    for lang in Lang::ALL {
+        let mut snapshot = FrameSnapshot::default();
+        snapshot.page = PageId::Text;
+        snapshot.lang = *lang;
+        page.publish(&mut snapshot.pages);
+        snapshot.pages.scroll = page.frame();
+        let mut ui = headless();
+        declare(&PageContext::new(&snapshot, PaintScreen::default())).build(&mut ui);
+        assert!(
+            ui.node_count() <= MAX_NODES,
+            "{lang:?}: declared {} nodes",
+            ui.node_count()
+        );
+        assert!(
+            ui.text_bytes() <= TEXT_BYTES,
+            "{lang:?}: copied {} B of run",
+            ui.text_bytes()
+        );
+        finish(&mut ui);
+        for rect in ui.rects() {
+            assert!(
+                rect.x >= 0
+                    && rect.y >= 0
+                    && rect.x + rect.w <= PANEL_COLUMNS as i32 * PX
+                    && rect.y + rect.h <= CONTENT_BOTTOM as i32 * PX,
+                "{lang:?}: {rect:?} leaves the panel"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_text_page_lands_in_the_snapshot_and_leaving_the_mode_stops_it() {
+    let mut manager = DeviceManager::boot(Boot {
+        backed: Backed {
+            files: true,
+            recording: true,
+            ..Backed::NONE
+        },
+        ..Boot::default()
+    });
+    manager.apply_business(BusinessIntent::Navigation(NavigationIntent::Go(
+        PageId::Files.code(),
+    )));
+    let mut listing = FilesPageListing {
+        path: FilePath::parse("notes").unwrap(),
+        row_count: 1,
+        total: 1,
+        has_space: true,
+        space_total: 1024,
+        space_free: 512,
+        ..FilesPageListing::default()
+    };
+    let mut row = FilesRow::default();
+    row.set_name("readme.txt");
+    row.size = 12;
+    row.playable = true;
+    listing.rows[0] = row;
+    manager.apply_files_listing(listing);
+    assert!(!manager.services().snapshot(PageId::Files).files.rows[0].playing);
+
+    let path = FilePath::parse("notes/readme.txt").unwrap();
+    let opened = manager.apply_business(BusinessIntent::Media(MediaIntent::OpenText(path)));
+    assert_eq!(
+        opened,
+        Some(Command::Media(MediaCommand::Open {
+            kind: LocalMediaKind::Text,
+            path,
+            generation: 1,
+        }))
+    );
+    assert_eq!(manager.state_ref().page(), PageId::Text);
+    assert_eq!(manager.state_ref().local_media.kind, LocalMediaKind::Text);
+    assert!(manager.state_ref().local_media.is_busy());
+    assert!(
+        manager.services().snapshot(PageId::Files).files.rows[0].playing,
+        "the open text stays marked in the file listing"
+    );
+
+    let data = page_data("hello window", 1, true, false);
+    manager.apply_text_page(&data);
+    let text = manager.services().snapshot(PageId::Text).text;
+    assert!(text.file);
+    assert_eq!(text.page, 1);
+    assert!(text.more);
+    assert!(!text.limited);
+    assert_eq!(text.window_len, data.len);
+    assert_eq!(&text.window[..usize::from(data.len)], b"hello window");
+
+    let leave = manager.apply_business(BusinessIntent::Navigation(NavigationIntent::Go(
+        PageId::Files.code(),
+    )));
+    assert_eq!(leave, Some(Command::Media(MediaCommand::Stop)));
+    assert_eq!(manager.state_ref().page(), PageId::Files);
+    assert!(manager.state_ref().local_media.is_idle());
+    assert!(
+        !manager.services().snapshot(PageId::Files).files.rows[0].playing,
+        "leaving the text page clears the file highlight"
+    );
+    let text = manager.services().snapshot(PageId::Text).text;
+    assert!(!text.file, "leaving restores the default specimen");
+    assert_eq!(text.page, 0);
+    assert_eq!(
+        text.window_len as usize,
+        WRAP_RUN.len().min(TEXT_WINDOW_BYTES)
+    );
+}
+
+#[test]
+fn local_music_keeps_playing_after_leaving_files_until_stopped() {
+    let mut manager = DeviceManager::boot(Boot {
+        backed: Backed {
+            files: true,
+            ..Backed::NONE
+        },
+        ..Boot::default()
+    });
+    manager.apply_business(BusinessIntent::Navigation(NavigationIntent::Go(
+        PageId::Files.code(),
+    )));
+    let mut listing = FilesPageListing {
+        path: FilePath::parse("music").unwrap(),
+        row_count: 1,
+        total: 1,
+        has_space: true,
+        space_total: 1024,
+        space_free: 512,
+        ..FilesPageListing::default()
+    };
+    let mut row = FilesRow::default();
+    row.set_name("loop.flac");
+    row.size = 100;
+    row.playable = true;
+    listing.rows[0] = row;
+    manager.apply_files_listing(listing);
+
+    let track = FilePath::parse("music/loop.flac").unwrap();
+    assert_eq!(
+        manager.apply_business(BusinessIntent::Media(MediaIntent::PlayMusic(track))),
+        Some(Command::Media(MediaCommand::Open {
+            kind: LocalMediaKind::Music,
+            path: track,
+            generation: 1,
+        }))
+    );
+    assert_eq!(manager.state_ref().page(), PageId::Files);
+    assert!(
+        manager.services().snapshot(PageId::Files).files.rows[0].playing,
+        "the playing row stays highlighted"
+    );
+
+    let leave = manager.apply_business(BusinessIntent::Navigation(NavigationIntent::Go(
+        PageId::Text.code(),
+    )));
+    assert_eq!(leave, None, "leaving Files does not stop local music");
+    assert_eq!(manager.state_ref().page(), PageId::Text);
+    assert!(
+        manager
+            .state_ref()
+            .local_media
+            .is_active(LocalMediaKind::Music, &track)
+    );
+
+    manager.apply_business(BusinessIntent::Navigation(NavigationIntent::Go(
+        PageId::Files.code(),
+    )));
+    let mut listing = FilesPageListing {
+        path: FilePath::parse("music").unwrap(),
+        row_count: 1,
+        total: 1,
+        has_space: true,
+        space_total: 1024,
+        space_free: 512,
+        ..FilesPageListing::default()
+    };
+    let mut row = FilesRow::default();
+    row.set_name("loop.flac");
+    row.size = 100;
+    row.playable = true;
+    listing.rows[0] = row;
+    manager.apply_files_listing(listing);
+    assert!(manager.services().snapshot(PageId::Files).files.rows[0].playing);
+
+    assert_eq!(
+        manager.apply_business(BusinessIntent::Media(MediaIntent::Stop)),
+        Some(Command::Media(MediaCommand::Stop))
+    );
+    assert!(manager.state_ref().local_media.is_idle());
+    assert!(!manager.services().snapshot(PageId::Files).files.rows[0].playing);
 }
 
 #[test]

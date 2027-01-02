@@ -6,7 +6,7 @@ use super::jpeg;
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::cell::UnsafeCell;
-use core::sync::atomic::{AtomicPtr, AtomicU8, AtomicU32, AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, AtomicU32, AtomicUsize, Ordering};
 
 /// 512 ms of 16 kHz mono samples: outlasts one camera encode or browser decode on the executor.
 /// `.bss`: every sample rides here.
@@ -751,7 +751,202 @@ pub fn release(bits: u8) {
     }
 }
 
-/// Whether a JPEG geometry is one of the selectable presets.
+/// Local video frame geometry: the panel's one accepted format.
+pub const LOCAL_VIDEO_WIDTH: usize = REMOTE_WIDTH;
+pub const LOCAL_VIDEO_HEIGHT: usize = REMOTE_HEIGHT;
+pub const LOCAL_VIDEO_BYTES: usize = REMOTE_BYTES;
+pub const LOCAL_VIDEO_RGB_BYTES: usize = REMOTE_RGB_BYTES;
+/// Two RGB565 pictures so the decoder writes the back buffer while the panel reads the front.
+pub const LOCAL_VIDEO_SLOTS: usize = 2;
+
+struct VideoStore {
+    data: UnsafeCell<Box<[u8]>>,
+    front: AtomicU8,
+    generation: AtomicU32,
+    pinned: AtomicBool,
+    pinned_slot: AtomicU8,
+    close_pending: AtomicBool,
+}
+
+// SAFETY: the producer writes only the slot the reader does not hold pinned; the reader sees
+// the front slot only after the publish swaps it.
+unsafe impl Sync for VideoStore {}
+
+static LOCAL_VIDEO: AtomicPtr<VideoStore> = AtomicPtr::new(core::ptr::null_mut());
+
+/// Allocates the two local-video frame buffers on first playback.
+pub fn video_open() -> bool {
+    if !LOCAL_VIDEO.load(Ordering::Acquire).is_null() {
+        return true;
+    }
+    let store = Box::into_raw(Box::new(VideoStore {
+        data: UnsafeCell::new(
+            alloc::vec![0u8; LOCAL_VIDEO_SLOTS * LOCAL_VIDEO_BYTES].into_boxed_slice(),
+        ),
+        front: AtomicU8::new(0),
+        generation: AtomicU32::new(0),
+        pinned: AtomicBool::new(false),
+        pinned_slot: AtomicU8::new(0),
+        close_pending: AtomicBool::new(false),
+    }));
+    match LOCAL_VIDEO.compare_exchange(
+        core::ptr::null_mut(),
+        store,
+        Ordering::AcqRel,
+        Ordering::Acquire,
+    ) {
+        Ok(_) => true,
+        Err(existing) => {
+            // SAFETY: the loser was never published, so only this branch holds it.
+            drop(unsafe { Box::from_raw(store) });
+            !existing.is_null()
+        }
+    }
+}
+
+/// Frees the local-video frame buffers once the painter is done with the pinned frame.
+pub fn video_close() {
+    let store = LOCAL_VIDEO.load(Ordering::Acquire);
+    if store.is_null() {
+        return;
+    }
+    // SAFETY: a non-null store is a leaked allocation until this close swaps it out.
+    let store_ref = unsafe { &*store };
+    if store_ref.pinned.load(Ordering::Acquire) {
+        store_ref.close_pending.store(true, Ordering::Release);
+        return;
+    }
+    let taken = LOCAL_VIDEO.swap(core::ptr::null_mut(), Ordering::AcqRel);
+    if !taken.is_null() {
+        // SAFETY: the swap gave this call sole ownership.
+        drop(unsafe { Box::from_raw(taken) });
+    }
+}
+
+/// Whether two local-video frame buffers are allocated.
+pub fn video_is_open() -> bool {
+    !LOCAL_VIDEO.load(Ordering::Acquire).is_null()
+}
+
+/// The newest local-video frame generation; zero until a frame was published.
+pub fn video_generation() -> u32 {
+    let store = LOCAL_VIDEO.load(Ordering::Acquire);
+    if store.is_null() {
+        return 0;
+    }
+    // SAFETY: the store outlives this read while it is published.
+    unsafe { &*store }.generation.load(Ordering::Acquire)
+}
+
+/// Pins the current front frame so the producer cannot overwrite it during one panel paint.
+pub fn video_pin() -> Option<VideoPin> {
+    let store = LOCAL_VIDEO.load(Ordering::Acquire);
+    if store.is_null() {
+        return None;
+    }
+    // SAFETY: the store is live while published; the pin keeps close from freeing it.
+    let store_ref = unsafe { &*store };
+    if store_ref
+        .pinned
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return None;
+    }
+    let slot = store_ref.front.load(Ordering::Acquire);
+    store_ref.pinned_slot.store(slot, Ordering::Release);
+    Some(VideoPin { slot })
+}
+
+/// A held read of one local-video frame; the publisher skips frames while it is held.
+pub struct VideoPin {
+    slot: u8,
+}
+
+impl VideoPin {
+    pub fn pixels(&self) -> &[u8] {
+        let store = LOCAL_VIDEO.load(Ordering::Acquire);
+        debug_assert!(!store.is_null());
+        if store.is_null() {
+            return &[];
+        }
+        // SAFETY: the pin was acknowledged by the producer and close is deferred until drop.
+        let data = unsafe { &*store }.data.get();
+        let start = usize::from(self.slot) * LOCAL_VIDEO_BYTES;
+        // SAFETY: `start..start+len` is inside the fixed two-slot allocation.
+        unsafe { &(&*data)[start..start + LOCAL_VIDEO_BYTES] }
+    }
+}
+
+impl Drop for VideoPin {
+    fn drop(&mut self) {
+        let store = LOCAL_VIDEO.load(Ordering::Acquire);
+        if store.is_null() {
+            return;
+        }
+        // SAFETY: the pin was acquired from this live store.
+        let store_ref = unsafe { &*store };
+        store_ref.pinned.store(false, Ordering::Release);
+        if store_ref.close_pending.swap(false, Ordering::AcqRel) {
+            let taken = LOCAL_VIDEO.swap(core::ptr::null_mut(), Ordering::AcqRel);
+            if !taken.is_null() {
+                // SAFETY: the swap gave this drop sole ownership.
+                drop(unsafe { Box::from_raw(taken) });
+            }
+        }
+    }
+}
+
+/// Converts packed RGB888 into the panel's RGB565 byte order.
+pub fn rgb888_to_rgb565(rgb: &[u8], out: &mut [u8]) -> bool {
+    if rgb.len() < LOCAL_VIDEO_RGB_BYTES || out.len() < LOCAL_VIDEO_BYTES {
+        return false;
+    }
+    let (pixels, _) = rgb[..LOCAL_VIDEO_RGB_BYTES].as_chunks::<3>();
+    let (pairs, _) = out[..LOCAL_VIDEO_BYTES].as_chunks_mut::<2>();
+    for (dst, pixel) in pairs.iter_mut().zip(pixels) {
+        store_rgb565(dst, pixel[0], pixel[1], pixel[2]);
+    }
+    true
+}
+
+/// Whether the local-video slot can accept a published frame right now. A pinned front frame
+/// leaves its back slot free, but the next publish would have to overwrite that pin.
+pub fn video_ready() -> bool {
+    let store = LOCAL_VIDEO.load(Ordering::Acquire);
+    if store.is_null() {
+        return false;
+    }
+    // SAFETY: the store is live while published.
+    let store_ref = unsafe { &*store };
+    let front = store_ref.front.load(Ordering::Acquire);
+    let pinned = store_ref.pinned.load(Ordering::Acquire);
+    let pinned_slot = store_ref.pinned_slot.load(Ordering::Acquire);
+    !(pinned && pinned_slot != front)
+}
+
+/// Publishes one decoded local-video frame into the free back buffer and swaps it forward.
+/// Answers false when no buffers are open or the painter still holds the only free slot.
+pub fn video_publish_rgb888(rgb: &[u8]) -> bool {
+    if rgb.len() < LOCAL_VIDEO_RGB_BYTES || !video_ready() {
+        return false;
+    }
+    let store = LOCAL_VIDEO.load(Ordering::Acquire);
+    // SAFETY: this is the single producer and the pin excludes the reader's slot.
+    let store_ref = unsafe { &*store };
+    let front = store_ref.front.load(Ordering::Acquire);
+    let back = front ^ 1;
+    let data = store_ref.data.get();
+    let start = usize::from(back) * LOCAL_VIDEO_BYTES;
+    // SAFETY: `back` is never the pinned front slot in the branch above.
+    let target = unsafe { &mut (&mut *data)[start..start + LOCAL_VIDEO_BYTES] };
+    if !rgb888_to_rgb565(rgb, target) {
+        return false;
+    }
+    store_ref.front.store(back, Ordering::Release);
+    store_ref.generation.fetch_add(1, Ordering::Release);
+    true
+}
 pub fn valid_video_geometry(width: usize, height: usize) -> bool {
     VIDEO_GEOMETRIES.contains(&(width, height))
 }

@@ -11,10 +11,10 @@ use crate::ui::ThemeId;
 
 use super::{
     AudioState, Backed, Backlight, CertificateState, CivilTime, Clipboard, ClockWrite,
-    DiagnosticsState, DisplayState, Glow, HttpState, LightState, LogConfig, MAX_LIGHTS,
-    MotionState, NetworkState, Notice, NoticeKind, PcfConfig, PlaybackState, RecordingState,
-    SensorSnapshot, ServerState, SntpServer, SntpSync, StatusBand, SurfaceRole, TouchState,
-    UtcOffset,
+    DiagnosticsState, DisplayState, Glow, HttpState, LightState, LocalMediaState, LogConfig,
+    MAX_LIGHTS, MotionState, NetworkState, Notice, NoticeKind, PcfConfig, PlaybackState,
+    RecordingState, SensorSnapshot, ServerState, SntpServer, SntpSync, StatusBand, SurfaceRole,
+    TouchState, UtcOffset,
 };
 
 /// The fixed facts a board knows about itself: the part, the build, and the heap it booted with.
@@ -52,6 +52,8 @@ pub struct DeviceState {
     pub audio: AudioState,
     pub playback: PlaybackState,
     pub recording: RecordingState,
+    /// The one local file being read or played, and its worker-reported phase.
+    pub local_media: LocalMediaState,
     /// Whether the sensor is live: the local Camera page preview or a remote video stream.
     pub camera_active: bool,
     /// Written only by the link's own reports.

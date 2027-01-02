@@ -17,8 +17,8 @@ use crate::drivers::playback::Sound;
 use crate::light::Effect;
 use crate::shared::i18n::Lang;
 use crate::shared::model::{
-    ClockWrite, DisplayPolicy, GlowScope, LogConfig, PcfConfig, RemoteMark, SntpServer, TimeOfDay,
-    UtcOffset,
+    ClockWrite, DisplayPolicy, FilePath, GlowScope, LocalMediaError, LocalMediaKind, LogConfig,
+    PcfConfig, RemoteMark, SntpServer, TimeOfDay, UtcOffset,
 };
 use crate::shared::ui::foundation::tag::Tag;
 use crate::ui::{Rect, ThemeId};
@@ -86,6 +86,7 @@ pub enum BusinessIntent {
     Playback(PlaybackAction),
     Recording(RecordingIntent),
     Files(FileIntent),
+    Media(MediaIntent),
     System(SystemIntent),
     Menu(MenuIntent),
     Settings(SettingsIntent),
@@ -273,6 +274,36 @@ pub enum FileIntent {
     StopPlay,
 }
 
+/// Local reading and playback: user actions and the media worker's reports share one owner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MediaIntent {
+    OpenText(FilePath),
+    PlayMusic(FilePath),
+    PlayVideo(FilePath),
+    Pause,
+    Resume,
+    Stop,
+    /// Worker report: the session opened its decoder or document and is live.
+    Started {
+        kind: LocalMediaKind,
+        path: FilePath,
+        generation: u16,
+    },
+    /// Worker report: the session reached its natural end and released its channel.
+    Finished {
+        kind: LocalMediaKind,
+        path: FilePath,
+        generation: u16,
+    },
+    /// Worker report: the session failed and released its channel.
+    Failed {
+        kind: LocalMediaKind,
+        path: FilePath,
+        generation: u16,
+        error: LocalMediaError,
+    },
+}
+
 impl BusinessIntent {
     /// Whether this intent is a user, page or web action rather than a worker report or
     /// session cleanup; the health counter only advances for these.
@@ -305,6 +336,12 @@ impl BusinessIntent {
                 RecordingIntent::SessionStop | RecordingIntent::SessionStopPlay
             ),
             Self::Files(_) => true,
+            Self::Media(intent) => !matches!(
+                intent,
+                MediaIntent::Started { .. }
+                    | MediaIntent::Finished { .. }
+                    | MediaIntent::Failed { .. }
+            ),
             Self::System(
                 SystemIntent::Reboot
                 | SystemIntent::SetClock(_)
@@ -354,6 +391,7 @@ impl BusinessIntent {
             Self::Recording(_) => RemoteMark::Rec,
             Self::Files(FileIntent::Play(_) | FileIntent::StopPlay) => RemoteMark::Play,
             Self::Files(_) => RemoteMark::Set,
+            Self::Media(_) => RemoteMark::Play,
             Self::Network(_) | Self::Http(_) => RemoteMark::Net,
             Self::Web(_)
             | Self::Settings(_)
@@ -749,6 +787,29 @@ mod tests {
         assert_eq!(
             BusinessIntent::Recording(RecordingIntent::SessionStop).remote_mark(),
             None
+        );
+        let media_path = FilePath::parse("music/track.mp3").unwrap();
+        assert_eq!(
+            BusinessIntent::Media(MediaIntent::PlayMusic(media_path)).remote_mark(),
+            Some(RemoteMark::Play)
+        );
+        assert!(BusinessIntent::Media(MediaIntent::PlayMusic(media_path)).is_action());
+        assert!(
+            !BusinessIntent::Media(MediaIntent::Failed {
+                kind: LocalMediaKind::Music,
+                path: media_path,
+                generation: 1,
+                error: LocalMediaError::Decode,
+            })
+            .is_action()
+        );
+        assert_eq!(
+            BusinessIntent::Media(MediaIntent::OpenText(media_path)).remote_mark(),
+            Some(RemoteMark::Play)
+        );
+        assert_eq!(
+            BusinessIntent::Media(MediaIntent::Stop).remote_mark(),
+            Some(RemoteMark::Play)
         );
         assert_eq!(
             BusinessIntent::System(SystemIntent::Reboot).remote_mark(),

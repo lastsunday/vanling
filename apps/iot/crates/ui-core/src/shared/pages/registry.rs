@@ -9,7 +9,7 @@ use super::layer::LocalPage;
 use super::{
     advanced, attitude, audio, camera, chart, clock, data, env, extended, feedback, files, http,
     input, lighting, list, menu, network, planner, records, rgb, scroll, server, speaker, splash,
-    system, text, widgets,
+    system, text, video, widgets,
 };
 
 /// Lays out one page from the snapshot using the page's shared declaration.
@@ -43,6 +43,7 @@ pub fn view(page: PageId, snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
         PageId::Scroll => <scroll::ScrollDemoPage as LocalPage>::view(snapshot, ui),
         PageId::Lighting => <lighting::page::LightingPage as LocalPage>::view(snapshot, ui),
         PageId::Rgb => <rgb::page::RgbPage as LocalPage>::view(snapshot, ui),
+        PageId::Video => <video::VideoPage as LocalPage>::view(snapshot, ui),
         PageId::Files => <files::FilesPage as LocalPage>::view(snapshot, ui),
         PageId::Http => <http::page::HttpPage as LocalPage>::view(snapshot, ui),
         PageId::Server => <server::page::ServerPage as LocalPage>::view(snapshot, ui),
@@ -53,7 +54,7 @@ pub fn view(page: PageId, snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
 /// The page's own ground colour, where its declaration overrides the theme paper.
 pub fn ground(page: PageId) -> Option<crate::color::Rgb> {
     match page {
-        PageId::Camera | PageId::Network => Some(crate::color::Rgb(0, 0, 0)),
+        PageId::Camera | PageId::Network | PageId::Video => Some(crate::color::Rgb(0, 0, 0)),
         _ => None,
     }
 }
@@ -101,6 +102,7 @@ fn view_fn(page: PageId) -> crate::shared::surface::View {
         PageId::Scroll => page_view!(scroll::ScrollDemoPage),
         PageId::Lighting => page_view!(lighting::page::LightingPage),
         PageId::Rgb => page_view!(rgb::page::RgbPage),
+        PageId::Video => page_view!(video::VideoPage),
         PageId::Files => page_view!(files::FilesPage),
         PageId::Http => page_view!(http::page::HttpPage),
         PageId::Server => page_view!(server::page::ServerPage),

@@ -68,6 +68,7 @@ export const KNOWN_FIELDS = [
   'recordings',
   'server',
   'sensors',
+  'local_media',
 ] as const;
 
 const MODULE_VIEW: Record<string, View> = {
@@ -110,7 +111,7 @@ export const VIEW_FIELDS: Record<View, string[] | null> = {
   rgb: ['roles', 'lights'],
   network: ['link'],
   system: ['health', 'dropped', 'page', 'server', 'roles', 'backed'],
-  files: ['backed', 'sensors'],
+  files: ['backed', 'sensors', 'local_media'],
   mirror: [...REMOTE_FIELDS],
   scene: [...REMOTE_FIELDS],
 };
@@ -246,7 +247,7 @@ function syntheticModules(state: DeviceState | null): ManifestModule[] {
       type: 'files',
       instance: 0,
       version: '1.0',
-      fields: ['backed', 'sensors'],
+      fields: ['backed', 'sensors', 'local_media'],
       groups: ['files'],
       actions: ['files'],
       assets: [],

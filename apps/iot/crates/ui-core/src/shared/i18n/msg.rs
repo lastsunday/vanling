@@ -81,6 +81,7 @@ messages! {
     PageNetwork,
     PageEnv,
     PageText,
+    PageVideo,
     PageWidgets,
     HoldBoot,
     Setup,
@@ -424,6 +425,11 @@ messages! {
     FilesIo,
     FilesReadOnly,
     FilesUnsupported,
+    VideoPause,
+    VideoResume,
+    VideoPaused,
+    VideoLoading,
+    VideoFailed,
 }
 
 impl Msg {

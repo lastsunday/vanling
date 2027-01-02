@@ -144,7 +144,7 @@ fn fingerprint(frame: &[u8]) -> u32 {
 }
 
 /// One line per page and debug state. Regenerate with `PAGE_GOLDEN_UPDATE=1`.
-const GOLDEN: [(&str, bool, u32); 54] = [
+const GOLDEN: [(&str, bool, u32); 56] = [
     ("menu", false, 0xe484513a),
     ("menu", true, 0xb114eff4),
     ("input", false, 0x2621b925),
@@ -199,6 +199,8 @@ const GOLDEN: [(&str, bool, u32); 54] = [
     ("rgb", true, 0xeb02454f),
     ("files", false, 0x126c453d),
     ("files", true, 0xdc903307),
+    ("video", false, 0xc3457665),
+    ("video", true, 0xb255f1ef),
 ];
 
 #[test]
@@ -799,7 +801,8 @@ fn every_page_answers_every_render_question() {
     for page in PageId::ALL {
         assert_eq!(
             descriptor(page).ground(),
-            matches!(page, PageId::Camera | PageId::Network).then_some(Rgb(0, 0, 0)),
+            matches!(page, PageId::Camera | PageId::Network | PageId::Video)
+                .then_some(Rgb(0, 0, 0)),
             "{page:?} grounds"
         );
         assert_eq!(

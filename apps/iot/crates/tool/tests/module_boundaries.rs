@@ -1229,7 +1229,7 @@ fn the_shared_buckets_are_the_ten_the_taxonomy_names() {
         found,
         [
             "i18n", "intent", "model", "page", "pages", "route", "service", "snapshot", "surface",
-            "ui"
+            "text", "ui"
         ],
         "shared/ is one bucket per change reason; a new one must say why it is not a page's"
     );

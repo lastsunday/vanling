@@ -4,11 +4,12 @@
 
 use super::DeviceManager;
 use crate::services::files::{FilesFailure, FilesPageListing};
-use crate::shared::intent::{BusinessIntent, InputIntent, Intent, LinkIntent};
+use crate::shared::intent::{BusinessIntent, InputIntent, Intent, LinkIntent, MediaIntent};
 use crate::shared::model::{
-    ButtonMark, Command, Dispatch, Effects, FilePath, RecordingSummary, Report, TimeOfDay,
-    TouchMark,
+    ButtonMark, Command, Dispatch, Effects, FilePath, LocalMediaKind, RecordingSummary, Report,
+    TimeOfDay, TouchMark,
 };
+use crate::shared::text::TextPageData;
 use iot_core::drivers::audio::AudioSample;
 use iot_core::drivers::input::clicks;
 use iot_core::drivers::input::{GestureEvent, InputEvent};
@@ -78,9 +79,25 @@ impl DeviceManager {
             self.state.actions = self.state.actions.wrapping_add(1);
         }
         let leaving = self.state.page();
+        let video_on_screen = leaving == crate::state::PageId::Video
+            && self.state.local_media.kind == LocalMediaKind::Video
+            && self.state.local_media.is_busy();
         let (command, effects) = self.services.apply(&intent, &mut self.state);
+        if video_on_screen
+            && self.state.page() == crate::state::PageId::Video
+            && !(self.state.local_media.kind == LocalMediaKind::Video
+                && self.state.local_media.is_busy())
+        {
+            self.state.nav.go(
+                crate::state::PageId::Files,
+                self.state.backed,
+                self.state.surface_roles,
+            );
+        }
         self.services
             .files_sync_playing(self.state.recording.playing);
+        self.services
+            .files_sync_media(self.active_local_media_path());
         self.apply_effects(effects);
         let landed = self.state.page();
         if landed != leaving {
@@ -90,6 +107,26 @@ impl DeviceManager {
                 self.services.files_request_reload();
             }
         }
+        let mut leaving_command = command;
+        if landed != leaving
+            && matches!(
+                (leaving, self.state.local_media.kind),
+                (crate::state::PageId::Text, LocalMediaKind::Text)
+                    | (crate::state::PageId::Video, LocalMediaKind::Video)
+            )
+            && self.state.local_media.is_busy()
+        {
+            let (stop_command, stop_effects) = self
+                .services
+                .apply(&BusinessIntent::Media(MediaIntent::Stop), &mut self.state);
+            if leaving_command.is_none() {
+                leaving_command = stop_command;
+            }
+            self.services
+                .files_sync_media(self.active_local_media_path());
+            self.apply_effects(stop_effects);
+        }
+        let command = leaving_command;
         // Remote generations stay stable across worker reports whose updates paint no remote
         // frame; only actions and page changes advance the projection epoch.
         if intent.is_action() || landed != leaving {
@@ -144,6 +181,8 @@ impl DeviceManager {
         self.state.recording.set_summaries(recordings);
         self.services
             .files_sync_playing(self.state.recording.playing);
+        self.services
+            .files_sync_media(self.active_local_media_path());
         if self.state.page() == crate::state::PageId::Files {
             self.services.files_request_reload();
         }
@@ -159,6 +198,8 @@ impl DeviceManager {
 
     pub(crate) fn apply_files_listing(&mut self, listing: FilesPageListing) {
         self.services.files_apply_listing(listing);
+        self.services
+            .files_sync_media(self.active_local_media_path());
     }
 
     pub(crate) fn apply_files_failure(&mut self, failure: FilesFailure) {
@@ -167,6 +208,29 @@ impl DeviceManager {
 
     pub(crate) fn sync_files_playing(&mut self, playing: Option<u8>) {
         self.services.files_sync_playing(playing);
+        self.services
+            .files_sync_media(self.active_local_media_path());
+    }
+
+    fn active_local_media_path(&self) -> Option<FilePath> {
+        self.state
+            .local_media
+            .is_busy()
+            .then_some(self.state.local_media.path)
+    }
+
+    pub(crate) fn apply_text_page(&mut self, data: &TextPageData) {
+        if data.file {
+            self.services.text_load(data);
+        } else {
+            self.services.text_clear();
+        }
+        self.topology.touch_state();
+        self.topology.touch_layouts();
+    }
+
+    pub(crate) fn take_text_next(&mut self) -> bool {
+        self.services.text_next_requested()
     }
 
     /// The store refused to open a slot; the page may ask again.

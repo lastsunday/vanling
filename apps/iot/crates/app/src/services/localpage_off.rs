@@ -4,6 +4,7 @@ use crate::shared::intent::{BusinessIntent, InputIntent};
 use crate::shared::model::DeviceState;
 use crate::shared::route::PageId;
 use crate::shared::snapshot::PageSnapshot;
+use crate::shared::text::TextPageData;
 
 use iot_core::ui::Layout;
 
@@ -33,4 +34,12 @@ impl Services {
     pub fn tick(&mut self, _page: PageId, _step_ms: u16) {}
 
     pub fn remeasure(&mut self, _page: PageId, _layout: &Layout) {}
+
+    pub(crate) fn text_load(&mut self, _data: &TextPageData) {}
+
+    pub(crate) fn text_clear(&mut self) {}
+
+    pub(crate) fn text_next_requested(&mut self) -> bool {
+        false
+    }
 }

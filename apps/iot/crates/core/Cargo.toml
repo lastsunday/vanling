@@ -6,6 +6,10 @@ edition.workspace = true
 [dependencies]
 iot-ui-core = { workspace = true }
 libm = { workspace = true }
+mbop3 = { workspace = true }
+nanoaudio-core = { workspace = true }
+nanoaudio-flac = { workspace = true }
+opus1 = { workspace = true }
 p256 = { workspace = true }
 sha2 = { workspace = true }
 zune-jpeg = { version = "0.5", default-features = false }
